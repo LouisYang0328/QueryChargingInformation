@@ -40,7 +40,7 @@ namespace NearCharge
         }
 
         internal static bool IsPageTitle(string text) {
-            return Regex.IsMatch(Clean(text),@"^(?:场站详情|站点详情|电站详情|价格详情|充电价格详情)$");
+            return Regex.IsMatch(Clean(text),@"^(?:场站详情|站点详情|电站详情|价格详情|充电价格详情|滴滴充电有礼)$");
         }
 
         internal static string City(WechatFrame frame) {
@@ -58,13 +58,18 @@ namespace NearCharge
         internal static List<WechatStation> Stations(WechatFrame frame) {
             var found=new List<WechatStation>();
             if(!Nearby(frame)) return found;
-            foreach(var distance in frame.Lines.Where(l=>Y(l)>frame.Height*.17 && Y(l)<frame.Height*.91)) {
+            // DiDi keeps its filters and a coupon strip over the scrollable card list.
+            // A card still reported behind either strip is not an actionable station.
+            bool didi=frame.Platform==Platforms.Didi;
+            double top=frame.Height*(didi?.21:.17);
+            double bottom=frame.Height*(didi?.822:.91);
+            foreach(var distance in frame.Lines.Where(l=>Y(l)>top && Y(l)<bottom)) {
                 var match=Distance.Match(Clean(distance.Text));
                 if(!match.Success) continue;
                 double km=double.Parse(match.Groups[1].Value,CultureInfo.InvariantCulture);
                 if(match.Groups[2].Value=="m" || match.Groups[2].Value=="米") km/=1000;
                 var title=frame.Lines.Where(l=>X(l)<frame.Width*.78 && l.Left>frame.Width*.025
-                    && Y(l)<frame.Height*.915 && l.Height>=distance.Height*.96
+                    && Y(l)>top && Y(l)<bottom && l.Height>=distance.Height*.96
                     && (frame.Platform==Platforms.StateGrid
                         ? Y(distance)-Y(l)>frame.Width*.038 && Y(distance)-Y(l)<frame.Width*.19 && StationEnd.IsMatch(Clean(l.Text))
                         : Math.Abs(Y(distance)-Y(l))<Math.Max(l.Height,distance.Height)*.74 && l.Left<distance.Left

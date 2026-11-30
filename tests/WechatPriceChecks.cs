@@ -44,5 +44,9 @@ static class WechatPriceChecks
         var place=WechatPrices.Stations(list).Single();
         Check(place.DistanceKm==.744 && WechatPrices.City(list)=="示例" && WechatPrices.CurrentTariff(list,now)==null,
             "nearby station bound to its distance; starting price not treated as a tariff");
+        var cards=Frame(Platforms.Didi,L("附近",190,60,75),L("示例甲充电站",48,900,275),L("1.2km",680,908,72),
+            L("活动条背后的充电站",48,1260,325),L("1.5km",680,1267,72));
+        Check(WechatPrices.Stations(cards).Single().Name=="示例甲充电站",
+            "DiDi floating coupon strip cannot be mistaken for a station link");
     }
 }

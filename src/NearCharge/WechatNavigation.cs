@@ -12,7 +12,7 @@ namespace NearCharge
 {
     internal static class WechatNavigation
     {
-        private static readonly string[] detailTitles={"场站详情","站点详情","电站详情","充电站详情","价格详情","充电价格详情"};
+        private static readonly string[] detailTitles={"场站详情","站点详情","电站详情","充电站详情","价格详情","充电价格详情","滴滴充电有礼"};
         private static readonly SemaphoreSlim uiWorker=new SemaphoreSlim(1);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd,ref Point point);
