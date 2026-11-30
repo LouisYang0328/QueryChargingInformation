@@ -15,17 +15,23 @@ namespace NearCharge
         public string Station { get; internal set; }
         public string City { get; internal set; }
         public string ChargeType { get; internal set; }
-        public decimal Value { get; internal set; }
-        public decimal EnergyValue { get; internal set; }
-        public decimal ServiceValue { get; internal set; }
+        public decimal? Value { get; internal set; }
+        public decimal? EnergyValue { get; internal set; }
+        public decimal? ServiceValue { get; internal set; }
         public string PriceType { get; internal set; }
         public string Period { get; internal set; }
         public double DistanceKm { get; internal set; }
         public DateTimeOffset Observed { get; internal set; }
-        public string Price { get { return Value.ToString("0.00###"); } }
+        internal PortCount Fast, Slow, Unspecified;
+        public string Price { get { return FormatAmount(Value); } }
         public string Distance { get { return "约 "+DistanceKm.ToString("0.###")+" km"; } }
-        public string Energy { get { return EnergyValue.ToString("0.00###"); } }
-        public string Service { get { return ServiceValue.ToString("0.00###"); } }
+        public string Energy { get { return FormatAmount(EnergyValue); } }
+        public string Service { get { return FormatAmount(ServiceValue); } }
+        public string FastPorts { get { return Fast!=null?"快充 "+Fast.Idle+"/"+Fast.Total:null; } }
+        public string SlowPorts { get { return Slow!=null?"慢充 "+Slow.Idle+"/"+Slow.Total:null; } }
+        public string OtherPorts { get { return Unspecified!=null?"桩型未标明 "+Unspecified.Idle+"/"+Unspecified.Total:null; } }
+        public string FeeSummary { get { return EnergyValue.HasValue && ServiceValue.HasValue ? "电费 "+Energy+"   服务费 "+Service : "详情分项未读取"; } }
+        private static string FormatAmount(decimal? value) { return value?.ToString("0.00###")??"—"; }
         public string ReadTime { get { return Observed.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss",CultureInfo.InvariantCulture); } }
     }
 
@@ -89,8 +95,69 @@ namespace NearCharge
             new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid)
         };
 
+        private async Task RefreshSilentlyAsync() {
+            RefreshButton.IsEnabled=DetailButton.IsEnabled=false;
+            PauseButton.IsEnabled=true;
+            RefreshButton.Content="后台读取…";
+            foreach(var supplier in suppliers) {
+                supplier.Rows.Clear();
+                supplier.Status="后台读取中";
+            }
+            Status.Text="三个平台并行读取。桩数按空闲／总数显示。";
+            try {
+                await Task.WhenAll(suppliers.Select(ReadSupplierSilently));
+            } finally {
+                if(!closing) {
+                    RefreshButton.IsEnabled=DetailButton.IsEnabled=true;
+                    PauseButton.IsEnabled=false;
+                    ResumeRead();
+                    RefreshButton.Content="刷新微信报价";
+                    Status.Text=suppliers.Count(s=>s.Rows.Count>0)+"/3 个平台 · "+suppliers.Sum(s=>s.Rows.Count)+
+                        " 条后台记录 · 桩数为空闲／总数";
+                }
+            }
+        }
+
+        private async Task ReadSupplierSilently(SupplierQuotes supplier) {
+            try {
+                await WaitUntilReading();
+                var frame=await WechatWindow.ReadBackgroundAsync(supplier.Platform);
+                var rows=await Task.Run(()=>BackgroundRows(frame));
+                await WaitUntilReading();
+                foreach(var row in rows) supplier.AddVerified(row);
+                supplier.Status=rows.Count>0 ? "后台读取 "+supplier.Rows.Count+" 站 · 桩数为空闲／总数" :
+                    WechatPrices.IsPromotion(frame) ? "当前为活动页，请返回附近列表" : "请打开附近列表或含分项价格的站点页";
+            } catch(OperationCanceledException) when(closing) { }
+            catch(InvalidOperationException error) {
+                if(!closing) supplier.Status=error.Message;
+            } catch(Exception) {
+                if(!closing) supplier.Status="后台页面暂不可读取";
+            }
+        }
+
+        internal static List<WechatComparisonRow> BackgroundRows(WechatFrame frame) {
+            var now=DateTimeOffset.Now;
+            var rows=new List<WechatComparisonRow>();
+            if(WechatPrices.IsPromotion(frame)) return rows;
+            var cards=WechatPrices.Stations(frame,true);
+            foreach(var station in cards.Take(SupplierQuotes.Limit)) {
+                var amount=WechatPrices.CardPrice(frame,WechatPrices.CardLines(frame,station,cards),out string type);
+                rows.Add(new WechatComparisonRow { Platform=frame.Platform,Station=station.Name,
+                    City=WechatPrices.CityFromStation(station.Name)??(frame.Platform==Platforms.Didi?null:WechatPrices.City(frame)),
+                    DistanceKm=station.DistanceKm,ChargeType=station.Connector??"桩型未标明",
+                    Fast=station.Fast,Slow=station.Slow,Unspecified=station.Unspecified,Observed=now,
+                    Value=amount,PriceType=type??"报价未读取" });
+            }
+            if(cards.Count==0) {
+                var station=WechatPrices.OpenDidiStation(frame);
+                var tariff=station==null?null:WechatPrices.CurrentTariff(frame,now);
+                if(tariff!=null) rows.Add(ToRow(frame.Platform,null,station,tariff));
+            }
+            return rows;
+        }
+
         private async Task RefreshWechatAsync() {
-            RefreshButton.IsEnabled=false;
+            RefreshButton.IsEnabled=DetailButton.IsEnabled=false;
             PauseButton.IsEnabled=true;
             string interruption=null;
             RefreshButton.Content="正在读取…";
@@ -123,13 +190,12 @@ namespace NearCharge
                 if(!closing) {
                     PauseButton.IsEnabled=false;
                     ResumeRead();
-                    RefreshButton.IsEnabled=true;
+                    RefreshButton.IsEnabled=DetailButton.IsEnabled=true;
                     RefreshButton.Content="刷新微信报价";
                     var rows=suppliers.SelectMany(s=>s.Rows).ToList();
                     var cities=rows.Select(r=>r.City).Where(c=>!string.IsNullOrEmpty(c)).Distinct().ToList();
                     Status.Text=(interruption==null?"":interruption+" · 本轮已中止 · ")+suppliers.Count(s=>s.Rows.Count>0)+"/3 个平台 · "+rows.Count+
                         " 条当前时段报价 · "+(cities.Count>1?"小程序显示了不同城市，请确认定位":"距离及适用价格以小程序为准");
-                    Activate();
                 }
             }
         }
@@ -302,6 +368,7 @@ namespace NearCharge
 
         private static WechatComparisonRow ToRow(string platform,string city,WechatStation station,WechatTariff tariff) {
             return new WechatComparisonRow { Platform=platform,Station=station.Name,City=station.City??city??WechatPrices.CityFromStation(station.Name),
+                Fast=station.Fast,Slow=station.Slow,Unspecified=station.Unspecified,
                 Value=tariff.Total,EnergyValue=tariff.Energy,ServiceValue=tariff.Service,PriceType=tariff.PriceType,
                 ChargeType=(tariff.Connector??station.Connector)=="快慢充均有"?"快慢充（报价未区分）":
                     tariff.Connector??station.Connector??"桩型未标明",

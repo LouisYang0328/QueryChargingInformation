@@ -12,6 +12,12 @@ namespace NearCharge
         internal string Name, Connector, City;
         internal double DistanceKm;
         internal WechatLine Title;
+        internal PortCount Fast, Slow, Unspecified;
+    }
+
+    internal sealed class PortCount
+    {
+        internal int Idle, Total;
     }
 
     internal sealed class WechatTariff
@@ -99,13 +105,13 @@ namespace NearCharge
             return city.Success?city.Groups[1].Value:null;
         }
 
-        internal static List<WechatStation> Stations(WechatFrame frame) {
+        internal static List<WechatStation> Stations(WechatFrame frame,bool readOnly=false) {
             var found=new List<WechatStation>();
             if(!Nearby(frame)) return found;
             // DiDi keeps its filters and a coupon strip over the scrollable card list.
             // A card still reported behind either strip is not an actionable station.
             bool didi=frame.Platform==Platforms.Didi;
-            double top=frame.Height*(didi?.21:.17);
+            double top=frame.Height*(didi?(readOnly?.18:.21):.17);
             double bottom=frame.Height*(didi?.822:.91);
             foreach(var distance in frame.Lines.Where(l=>Y(l)>top && Y(l)<bottom)) {
                 var match=Distance.Match(Clean(distance.Text));
@@ -125,7 +131,71 @@ namespace NearCharge
                     l.Left>frame.Width*.66));
                 found.Add(new WechatStation { Name=title.Text,DistanceKm=km,Title=title,Connector=connector });
             }
+            foreach(var station in found) ReadPortCounts(frame,station,CardLines(frame,station,found));
             return found.OrderBy(s=>s.DistanceKm).ToList();
+        }
+
+        internal static WechatLine[] CardLines(WechatFrame frame,WechatStation station,IEnumerable<WechatStation> cards) {
+            double top=Y(station.Title);
+            double bottom=cards.Where(s=>Y(s.Title)>top).Select(s=>Y(s.Title)-s.Title.Height*.5)
+                .DefaultIfEmpty(frame.Height*.91).Min();
+            return frame.Lines.Where(l=>Y(l)>=top && Y(l)<Math.Min(bottom,top+frame.Width*.32)).ToArray();
+        }
+
+        private static readonly Regex IdleCount=new Regex(@"(?:空闲|闲)(\d{1,3})(?:/共?|共)(\d{1,3})(?!\d)");
+        private static readonly Regex IdlePrefix=new Regex(@"^(?:(?:快|慢)(?:充(?:桩)?)?)?(?:空闲|闲)(?:\d|$)");
+
+        private static void ReadPortCounts(WechatFrame frame,WechatStation station,WechatLine[] card) {
+            foreach(var marker in card.Where(l=>l.Left>frame.Width*.59 && IdlePrefix.IsMatch(Clean(l.Text)))) {
+                var neighbor=card.Where(l=>l.Left>marker.Left && l.Left-l.Width*.04<=marker.Left+marker.Width+marker.Height*2.8
+                    && Math.Abs(Y(l)-Y(marker))<Math.Max(l.Height,marker.Height)*.35).OrderBy(l=>l.Left);
+                string countText=Clean(marker.Text);
+                foreach(var part in neighbor) {
+                    if(!Regex.IsMatch(Clean(part.Text),@"^[\d/共]+$")) break;
+                    countText+=Clean(part.Text);
+                }
+                var count=IdleCount.Match(countText);
+                if(!count.Success || !int.TryParse(count.Groups[1].Value,out int idle) ||
+                    !int.TryParse(count.Groups[2].Value,out int total) || idle>total || total==0) continue;
+                var typed=card.LastOrDefault(l=>l.Left<marker.Left && marker.Left-l.Left<=marker.Height*2.4 &&
+                    Math.Abs(Y(l)-Y(marker))<marker.Height*.65 && Regex.IsMatch(Clean(l.Text),@"^[快慢](?:充)?$"));
+                var badge=frame.PortBadges.FirstOrDefault(l=>Math.Abs(l.Left+1-marker.Left)<2 && Math.Abs(l.Top-marker.Top)<2);
+                string kind=countText.StartsWith("快")?"快":countText.StartsWith("慢")?"慢":
+                    typed==null?badge?.Text:Clean(typed.Text).Substring(0,1);
+                var reading=new PortCount { Idle=idle,Total=total };
+                if(kind=="快" && station.Fast==null) station.Fast=reading;
+                else if(kind=="慢" && station.Slow==null) station.Slow=reading;
+                else if(kind==null && station.Unspecified==null) station.Unspecified=reading;
+            }
+            if(station.Fast!=null || station.Slow!=null)
+                station.Connector=ConnectorLabel(station.Fast!=null,station.Slow!=null);
+        }
+
+        internal static decimal? CardPrice(WechatFrame frame,WechatLine[] card,out string type) {
+            type=null;
+            var units=card.Where(l=>l.Left<frame.Width*.55 &&
+                Regex.IsMatch(Clean(l.Text),@"^(?:元)?/(?:度|kWh)(?:起)?(?:\(含服务费\))?$",RegexOptions.IgnoreCase) &&
+                !card.Any(label=>label.Left<l.Left && Math.Abs(Y(label)-Y(l))<l.Height*.45 &&
+                    Regex.IsMatch(Clean(label.Text),@"会员优惠|已减|优惠金额|抵扣|券包|占用费"))).ToArray();
+            if(units.Length>1) return null;
+            var unit=units.SingleOrDefault();
+            var figures=card.Where(l=>l.Left<frame.Width*.16 &&
+                Regex.IsMatch(Clean(l.Text),@"^[¥￥]?\d{1,2}\.\d{1,5}(?:[¥￥])?$") &&
+                (unit!=null ? l.Left<unit.Left && Math.Abs(Y(l)-Y(unit))<Math.Max(l.Height,unit.Height)*.56 :
+                    frame.Platform==Platforms.Didi && card.Any(icon=>icon.Left<=l.Left && Clean(icon.Text)=="¥" &&
+                        Math.Abs(Y(icon)-Y(l))<l.Height*.60))).OrderByDescending(l=>l.Height).ToArray();
+            if(figures.Length!=1) return null;
+            var figure=figures.Single();
+            var value=Clean(figure.Text).Trim('¥','￥');
+            var suffix=card.FirstOrDefault(l=>l.Left>=figure.Left+figure.Width*.78 &&
+                l.Left<Math.Min(unit?.Left??frame.Width*.25,figure.Left+figure.Width+figure.Height*.4) &&
+                Math.Abs(Y(l)-Y(figure))<figure.Height*.58 && Regex.IsMatch(Clean(l.Text),@"^\d{1,3}$"));
+            if(suffix!=null && value.Split('.')[1].Length+Clean(suffix.Text).Length<=5) value+=Clean(suffix.Text);
+            if(!decimal.TryParse(value,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal amount)) return null;
+            bool member=card.Any(l=>l.Left>=figure.Left && l.Left<frame.Width*.64 && Math.Abs(Y(l)-Y(figure))<figure.Height*.74
+                && Clean(l.Text)=="会员价");
+            type=unit!=null && Clean(unit.Text).Contains("起")?"列表起价":member?"列表会员价":"列表价";
+            return amount;
         }
 
         internal static bool HasStation(WechatFrame frame,WechatStation station) {

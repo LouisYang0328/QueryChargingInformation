@@ -18,6 +18,7 @@ static class WechatPriceChecks
     }
 
     public static void Run() {
+        CheckBackgroundCards();
         var now=new DateTimeOffset(2026,11,30,19,32,0,TimeSpan.FromHours(8));
         var stateGrid=Frame(Platforms.StateGrid,L("充电时段",52,970,103),L("价格(元/度)",278,970,128),
             L("电费",481,970,52),L("服务费",616,970,78),L("当前时段",65,1041,81,25),L("1.57",266,1085,76,48),
@@ -67,5 +68,34 @@ static class WechatPriceChecks
             "TELD station details override misleading recommendation distance");
         Check(WechatPrices.HasStationControls(Frame(Platforms.Teld,L("价格信息(元/度)",60,900,160),L("终端",200,850,60),
             L("周边",500,850,60))),"TELD station tabs remain identifiable without the scan control");
+    }
+
+    private static void CheckBackgroundCards() {
+        var split=Frame(Platforms.Teld,L("搜索电站/目的地",190,62,200),
+            L("示例广场充电站",86,246,305,40),L("11.3km",683,246,78),
+            L("0.95",60,353,78,66),L("00",139,379,24),L("/度",167,380,44),
+            L("闲",574,381,29),L("1",603,380,9),L("/2",612,380,18),
+            L("闲",688,381,28),L("3",716,380,13),L("/4",730,380,22),
+            L("下一个充电站",86,488,305,40),L("12.6km",683,488,78));
+        split.PortBadges.Add(L("快",573,381,1));
+        split.PortBadges.Add(L("慢",687,381,1));
+        var rows=MainWindow.BackgroundRows(split);
+        Check(rows[0].Value==.95m && rows[0].FastPorts=="快充 1/2" && rows[0].SlowPorts=="慢充 3/4" &&
+            !rows[0].EnergyValue.HasValue && rows[1].FastPorts==null,
+            "background card pairs separate split fast and slow counts to the correct station");
+        var didi=Frame(Platforms.Didi,L("附近",190,60,75),L("示例充电站",49,290,270,45),L("1.1km",694,300,63),
+            L("1.00",65,409,80,40),L("00",147,426,30,23),L("¥",49,427,14,21),
+            L("会员优惠",59,470,84,25),L("已减",157,470,40,25),L("0.0500",197,470,56,25),L("/度",253,470,31,25));
+        Check(MainWindow.BackgroundRows(didi).Single().Value==1m,"discount amount cannot replace a list price");
+        var national=Frame(Platforms.StateGrid,L("搜索充电站",245,67,150),L("示例街道充电站",217,459,406,49),
+            L("451m",289,559,53),L("1.53",49,613,74,47),L("元/度起(含服务费)",122,632,160,23),
+            L("闲4",711,624,38),L("/5",750,624,21));
+        national.PortBadges.Add(L("慢",710,624,1));
+        var row=MainWindow.BackgroundRows(national).Single();
+        Check(row.PriceType=="列表起价" && row.Value==1.53m && row.SlowPorts=="慢充 4/5",
+            "State Grid starting price and slow availability retain their exact meaning");
+        national.Lines.First(l=>l.Text=="闲4").Text="闲9";
+        Check(MainWindow.BackgroundRows(national).Single().SlowPorts==null,
+            "an availability count greater than the total is excluded");
     }
 }

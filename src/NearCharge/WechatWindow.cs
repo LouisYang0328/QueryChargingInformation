@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 using System.Windows.Automation;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
@@ -27,6 +28,7 @@ namespace NearCharge
         public int Width, Height;
         public List<WechatLine> Lines = new List<WechatLine>();
         internal string[] ConnectorLabels = new string[0];
+        internal readonly List<WechatLine> PortBadges = new List<WechatLine>();
         internal DateTime CapturedUtc;
     }
 
@@ -52,6 +54,7 @@ namespace NearCharge
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd,out Rect32 rect);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out Rect32 rect);
+        [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd,ref Point32 point);
         [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd,ref Point32 point);
         [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point32 point);
@@ -151,18 +154,19 @@ namespace NearCharge
             return null;
         }
 
-        private static List<WechatLine> ReadDocument(WechatFrame frame) {
+        private static List<WechatLine> ReadDocument(WechatFrame frame,bool background=false) {
             var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
             try {
                 var area=Bounds(frame.WindowHandle);
                 if(!IsTarget(frame.WindowHandle,frame.Platform) || area.Height<100 || area.Width<100 ||
-                    !Uncovered(frame.WindowHandle,area)) return null;
+                    (!background && !Uncovered(frame.WindowHandle,area))) return null;
                 var pageFrames=AutomationElement.FromHandle(frame.WindowHandle).FindAll(TreeScope.Descendants,new AndCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
                     new PropertyCondition(AutomationElement.NameProperty,"Page-Frame"),
                     new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
                 AutomationElement document=pageFrames.Count==0?null:pageFrames[pageFrames.Count-1];
                 if(document==null) {
+                    if(background) return null;
                     foreach(double fraction in new[]{0.30,0.54,0.78}) {
                         var candidate=HitDocument(frame.WindowHandle,area.Left+area.Width/2,area.Top+(int)(area.Height*fraction));
                         if(candidate==null) continue;
@@ -195,7 +199,7 @@ namespace NearCharge
                     if(!lines.Any(x=>x.Text==line.Text && x.Left==line.Left && x.Top==line.Top)) lines.Add(line);
                 }
                 if(lines.Count<4 || !IsTarget(frame.WindowHandle,frame.Platform) || Bounds(frame.WindowHandle)!=area ||
-                    !Uncovered(frame.WindowHandle,area)) return null;
+                    (!background && !Uncovered(frame.WindowHandle,area))) return null;
                 if(lines.Any(l=>WechatPrices.Clean(l.Text)=="站点详情" || WechatPrices.Clean(l.Text)=="场站详情" ||
                     WechatPrices.Clean(l.Text)=="扫码充电")) {
                     frame.ConnectorLabels=document.FindAll(TreeScope.Descendants,lineType).Cast<AutomationElement>()
@@ -207,6 +211,70 @@ namespace NearCharge
             catch(InvalidOperationException) { return null; }
             catch(COMException) { return null; }
             finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>> BackgroundReads =
+            new System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>>();
+
+        internal static async Task<WechatFrame> ReadBackgroundAsync(string platform) {
+            var job=BackgroundReads.GetOrAdd(platform,key=>Task.Run(()=>{
+                var frame=new WechatFrame { Platform=key,WindowHandle=Find(key) };
+                if(IsIconic(frame.WindowHandle)) throw new InvalidOperationException("小程序已最小化，请展开窗口，可放在本程序后面。");
+                frame.Lines=ReadDocument(frame,true);
+                if(frame.Lines==null) throw new InvalidOperationException("当前后台页面未提供可读取的文字。");
+                if(WechatPrices.Nearby(frame)) ReadBackgroundBadges(frame);
+                return frame;
+            }));
+            if(await Task.WhenAny(job,Task.Delay(8000))!=job)
+                throw new InvalidOperationException("后台读取超时，请稍后刷新。");
+            try { return await job; }
+            finally {
+                ((ICollection<KeyValuePair<string,Task<WechatFrame>>>)BackgroundReads)
+                    .Remove(new KeyValuePair<string,Task<WechatFrame>>(platform,job));
+            }
+        }
+
+        private static void ReadBackgroundBadges(WechatFrame frame) {
+            var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(area.Width!=frame.Width || area.Height!=frame.Height || area.Width>3000 || area.Height>3000) return;
+                using(var bitmap=new Bitmap(area.Width,area.Height,PixelFormat.Format32bppRgb)) {
+                    // Capture only the existing mini-program, even when another window covers it.
+                    using(var graphics=Graphics.FromImage(bitmap)) {
+                        var dc=graphics.GetHdc();
+                        try { if(!PrintWindow(frame.WindowHandle,dc,3)) return; }
+                        finally { graphics.ReleaseHdc(dc); }
+                    }
+                    foreach(var marker in frame.Lines.Where(l=>l.Left>area.Width*.59 &&
+                        Regex.IsMatch(WechatPrices.Clean(l.Text),@"^(?:空闲|闲)(?:\d|$)"))) {
+                        var type=BadgeLeftOf(bitmap,marker,frame.Platform);
+                        if(type==null) continue;
+                        frame.PortBadges.Add(new WechatLine { Text=type,Left=marker.Left-1,Top=marker.Top,
+                            Width=1,Height=marker.Height });
+                    }
+                }
+            } catch(System.ComponentModel.Win32Exception) { }
+            catch(InvalidOperationException) { }
+            finally { if(previous!=IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+        }
+
+        private static string BadgeLeftOf(Bitmap bitmap,WechatLine marker,string platform) {
+            int right=(int)marker.Left, left=Math.Max(0,right-(int)(marker.Height*1.93));
+            int top=Math.Max(0,(int)(marker.Top-marker.Height*.16));
+            int bottom=Math.Min(bitmap.Height,(int)(marker.Top+marker.Height*1.14));
+            int orange=0,green=0,muted=0;
+            for(int y=top;y<bottom;y++) for(int x=left;x<right;x++) {
+                var c=bitmap.GetPixel(x,y);
+                if(c.R>=172 && c.R-c.G>=22 && c.G>=75 && c.G-c.B>=14 && c.R-c.B>=55) orange++;
+                if(c.G>=105 && c.G-c.R>=22 && c.G-c.B>=6 && c.R<220) green++;
+                if(c.R>=112 && c.B>=146 && c.B-c.R>=13 && c.B-c.G>=7 && c.B<221) muted++;
+            }
+            double threshold=(bottom-top)*(right-left)*.13;
+            if(threshold<=0) return null;
+            if(orange>=threshold && green<threshold) return "快";
+            if(orange<threshold && (green>=threshold || (platform==Platforms.Didi && muted>=threshold))) return "慢";
+            return null;
         }
 
         public static async Task<WechatFrame> ReadAsync(string platform) {

@@ -14,8 +14,12 @@
             <TextBlock Grid.Column="1" Text="{Binding Distance}" FontSize="11" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
           </Grid>
           <WrapPanel>
-            <TextBlock Text="{Binding Energy, StringFormat='电费 {0}'}" FontSize="12" Margin="0,0,12,0"/>
-            <TextBlock Text="{Binding Service, StringFormat='服务费 {0}'}" FontSize="12"/>
+            <TextBlock Text="{Binding FeeSummary}" FontSize="12" Margin="0,0,12,0"/>
+          </WrapPanel>
+          <WrapPanel Margin="0,4,0,0">
+            <TextBlock Text="{Binding FastPorts}" Foreground="#A14612" FontWeight="SemiBold" Margin="0,0,10,0"/>
+            <TextBlock Text="{Binding SlowPorts}" Foreground="#08745E" FontWeight="SemiBold" Margin="0,0,10,0"/>
+            <TextBlock Text="{Binding OtherPorts}" Foreground="{StaticResource Muted}"/>
           </WrapPanel>
           <WrapPanel Margin="0,4,0,0" TextElement.Foreground="{StaticResource Muted}" TextElement.FontSize="11">
             <TextBlock Text="{Binding ChargeType}" FontWeight="SemiBold" Margin="0,0,8,0"/>
@@ -53,6 +57,7 @@
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="PauseButton" Content="暂停读取" Click="PauseClick" IsEnabled="False" Foreground="White" Background="#31594E" BorderBrush="#80A89B" Margin="0,0,8,0"/>
+          <Button x:Name="DetailButton" Content="前台核价" Click="DetailClick" Foreground="White" Background="#31594E" BorderBrush="#80A89B" Margin="0,0,8,0" ToolTip="逐站读取电费和服务费，会把小程序切到前台。"/>
           <Button x:Name="RefreshButton" Content="刷新微信报价" Click="RefreshClick" Foreground="White" Background="#08745E" BorderBrush="#80A89B"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal">
@@ -62,11 +67,11 @@
       </DockPanel>
     </Border>
     <DockPanel Grid.Row="1" Margin="12,12,12,10">
-      <TextBlock DockPanel.Dock="Top" Text="当前时段充电价格（元/度）" FontSize="19" FontWeight="SemiBold" Margin="6,0,0,9"/>
+      <TextBlock DockPanel.Dock="Top" Text="附近站点报价（元/度）" FontSize="19" FontWeight="SemiBold" Margin="6,0,0,9"/>
       <ItemsControl x:Name="SupplierBoard" ItemTemplate="{StaticResource SupplierColumn}" AutomationProperties.Name="三平台分栏比价">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="3"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
       </ItemsControl>
     </DockPanel>
-    <Border Grid.Row="2" Background="#E6EEE7" Padding="19,6"><TextBlock x:Name="Status" Text="在电脑版微信打开三家小程序的附近列表，然后点击刷新。" TextWrapping="Wrap" Foreground="#2D5147" FontSize="12" AutomationProperties.LiveSetting="Polite"/></Border>
+    <Border Grid.Row="2" Background="#E6EEE7" Padding="19,6"><TextBlock x:Name="Status" Text="后台刷新读取电脑版微信当前页面。桩数按空闲／总数显示。" TextWrapping="Wrap" Foreground="#2D5147" FontSize="12" AutomationProperties.LiveSetting="Polite"/></Border>
   </Grid>
 </Window>

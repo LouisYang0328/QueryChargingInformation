@@ -23,7 +23,10 @@ namespace NearCharge
         }
 
         private async void RefreshClick(object sender,RoutedEventArgs e) {
-            if(RefreshButton.IsEnabled) await RefreshWechatAsync();
+            if(RefreshButton.IsEnabled) await RefreshSilentlyAsync();
+        }
+        private async void DetailClick(object sender,RoutedEventArgs e) {
+            if(DetailButton.IsEnabled) await RefreshWechatAsync();
         }
     }
 }
