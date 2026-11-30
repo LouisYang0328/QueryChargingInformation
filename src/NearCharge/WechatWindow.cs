@@ -1,0 +1,291 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
+using System.Windows.Automation;
+using Windows.Globalization;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
+
+namespace NearCharge
+{
+    public sealed class WechatLine
+    {
+        public string Text;
+        public double Left, Top, Width, Height;
+    }
+
+    public sealed class WechatFrame
+    {
+        public string Platform;
+        public IntPtr WindowHandle;
+        public int Width, Height;
+        public List<WechatLine> Lines = new List<WechatLine>();
+        internal DateTime CapturedUtc;
+    }
+
+    public sealed class WechatWindowNotOpenException : InvalidOperationException
+    {
+        public WechatWindowNotOpenException(string message) : base(message) { }
+    }
+
+    public static class WechatWindow
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Point32 { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Rect32 { public int Left, Top, Right, Bottom; }
+        private delegate bool EnumWindow(IntPtr handle, IntPtr parameter);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindow callback,IntPtr state);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int capacity);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int pid);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd,out Rect32 rect);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out Rect32 rect);
+        [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd,ref Point32 point);
+        [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd,ref Point32 point);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point32 point);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr setting);
+        [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wParam,IntPtr lParam);
+        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(Point32 point,uint flags);
+
+        private static bool IsTarget(IntPtr handle,string platform) {
+            var name=new System.Text.StringBuilder(256);
+            GetWindowText(handle,name,name.Capacity);
+            var title=name.ToString();
+            bool match=(platform==Catalog.Star && title==Catalog.Star) || (platform==Catalog.Cloud && title==Catalog.Cloud)
+                || ((platform==Catalog.Orange || platform=="滴滴充电") && (title==Catalog.Orange || title=="滴滴充电"));
+            if(!match || !IsWindowVisible(handle)) return false;
+            int pid; GetWindowThreadProcessId(handle,out pid);
+            try {
+                using(var process=Process.GetProcessById(pid))
+                    return string.Equals(process.ProcessName,"WeChatAppEx",StringComparison.OrdinalIgnoreCase);
+            } catch(ArgumentException) { return false; }
+            catch(InvalidOperationException) { return false; }
+        }
+
+        private static IntPtr Find(string platform) {
+            var candidates=new List<IntPtr>();
+            EnumWindows((h,p)=>{ if(IsTarget(h,platform)) candidates.Add(h); return true; },IntPtr.Zero);
+            if(candidates.Count==0) throw new WechatWindowNotOpenException("请先在电脑版微信打开"+platform+"小程序。");
+            if(candidates.Count>1) throw new InvalidOperationException("请只保留一个"+platform+"小程序窗口。");
+            return candidates[0];
+        }
+
+        private static Rectangle Bounds(IntPtr hwnd) {
+            Rect32 rect;
+            var origin=new Point32();
+            if(!GetClientRect(hwnd,out rect) || !ClientToScreen(hwnd,ref origin))
+                throw new InvalidOperationException("小程序窗口已关闭。");
+            return new Rectangle(origin.X,origin.Y,rect.Right-rect.Left,rect.Bottom-rect.Top);
+        }
+
+        // Reject overlays instead of taking a screenshot containing unrelated desktop content.
+        private static bool Uncovered(IntPtr target,Rectangle bounds) {
+            if(GetForegroundWindow()!=target || IsIconic(target)) return false;
+            var a=new Point32 { X=bounds.Left+2,Y=bounds.Top+2 };
+            var b=new Point32 { X=bounds.Right-3,Y=bounds.Bottom-3 };
+            if(MonitorFromPoint(a,0)==IntPtr.Zero || MonitorFromPoint(b,0)==IntPtr.Zero) return false;
+            bool reached=false;
+            EnumWindows((h,p)=>{
+                if(h==target) { reached=true; return false; }
+                Rect32 rect; int cloaked;
+                if(!IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h,out rect)) return true;
+                var overlap=Rectangle.Intersect(bounds,Rectangle.FromLTRB(rect.Left,rect.Top,rect.Right,rect.Bottom));
+                if(overlap.Width<=0 || overlap.Height<=0) return true;
+                if(DwmGetWindowAttribute(h,14,out cloaked,sizeof(int))==0 && cloaked!=0) return true;
+                var center=new Point32 { X=overlap.Left+overlap.Width/2,Y=overlap.Top+overlap.Height/2 };
+                return GetAncestor(WindowFromPoint(center),2)==target;
+            },IntPtr.Zero);
+            return reached;
+        }
+
+        private static SoftwareBitmap Capture(WechatFrame frame) {
+            var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(area.Width<100 || area.Height<100 || area.Width>OcrEngine.MaxImageDimension ||
+                    area.Height>OcrEngine.MaxImageDimension) throw new InvalidOperationException("请将小程序窗口调整为普通大小。");
+                if(!IsTarget(frame.WindowHandle,frame.Platform) || !Uncovered(frame.WindowHandle,area))
+                    throw new InvalidOperationException("小程序窗口未完整显示，请移开遮挡后重试。");
+                using(var bitmap=new Bitmap(area.Width,area.Height,PixelFormat.Format32bppArgb)) {
+                    using(var graphics=Graphics.FromImage(bitmap))
+                        graphics.CopyFromScreen(area.Left,area.Top,0,0,area.Size,CopyPixelOperation.SourceCopy);
+                    if(area!=Bounds(frame.WindowHandle) || !Uncovered(frame.WindowHandle,area) || !IsTarget(frame.WindowHandle,frame.Platform))
+                        throw new InvalidOperationException("读取时窗口发生变化，请重试。");
+                    var bits=bitmap.LockBits(new Rectangle(Point.Empty,area.Size),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
+                    try {
+                        var raw=new byte[checked(area.Width*area.Height*4)];
+                        for(int row=0;row<area.Height;row++)
+                            Marshal.Copy(IntPtr.Add(bits.Scan0,row*bits.Stride),raw,row*area.Width*4,area.Width*4);
+                        frame.Width=area.Width; frame.Height=area.Height; frame.CapturedUtc=DateTime.UtcNow;
+                        return SoftwareBitmap.CreateCopyFromBuffer(raw.AsBuffer(),BitmapPixelFormat.Bgra8,area.Width,area.Height,BitmapAlphaMode.Ignore);
+                    } finally { bitmap.UnlockBits(bits); }
+                }
+            } finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+        }
+
+        // Offset hit tests select the document actually exposed at screen points even
+        // when WeChat keeps the previous page's accessibility tree alive underneath.
+        private static AutomationElement HitDocument(IntPtr hwnd,int x,int y) {
+            var point=new Point32 { X=x, Y=y };
+            if(GetAncestor(WindowFromPoint(point),2)!=hwnd) return null;
+            var hit=AutomationElement.FromPoint(new System.Windows.Point(x,y));
+            for(int i=0;hit!=null && i<30;i++) {
+                if(hit.Current.ControlType==ControlType.Document) return hit;
+                if(hit.Current.NativeWindowHandle==hwnd.ToInt64()) break;
+                hit=TreeWalker.RawViewWalker.GetParent(hit);
+            }
+            return null;
+        }
+
+        private static List<WechatLine> ReadDocument(WechatFrame frame) {
+            var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(!IsTarget(frame.WindowHandle,frame.Platform) || area.Height<100 || area.Width<100 ||
+                    !Uncovered(frame.WindowHandle,area)) return null;
+                AutomationElement document=null;
+                foreach(double fraction in new[]{0.30,0.54,0.78}) {
+                    var candidate=HitDocument(frame.WindowHandle,area.Left+area.Width/2,area.Top+(int)(area.Height*fraction));
+                    if(candidate==null) continue;
+                    if(document!=null && !Automation.Compare(document,candidate)) return null;
+                    document=candidate;
+                }
+                if(document==null) return null;
+                // WeChat hosts consecutive page frames as siblings within AppIndex.
+                // Its provider can report the containing document for a hit on the
+                // active detail page while still returning the old page underneath.
+                var pageFrames=AutomationElement.FromHandle(frame.WindowHandle).FindAll(TreeScope.Descendants,new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
+                    new PropertyCondition(AutomationElement.NameProperty,"Page-Frame"),
+                    new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
+                if(pageFrames.Count>0) document=pageFrames[pageFrames.Count-1];
+                var lines=new List<WechatLine>();
+                var texts=document.FindAll(TreeScope.Descendants,new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text),
+                    new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
+                // Bound work on pages with an unusually large virtual accessibility tree.
+                if(texts.Count>1200) return null;
+                foreach(AutomationElement text in texts) {
+                    var rect=text.Current.BoundingRectangle;
+                    if(rect.IsEmpty || rect.Width<1 || rect.Height<1 || rect.Left<area.Left-1 || rect.Right>area.Right+1 ||
+                        rect.Top<area.Top-1 || rect.Bottom>area.Bottom+1) continue;
+                    var value=text.Current.Name;
+                    if(string.IsNullOrWhiteSpace(value)) continue;
+                    lines.Add(new WechatLine { Text=value.Trim(), Left=rect.Left-area.Left, Top=rect.Top-area.Top,
+                        Width=rect.Width, Height=rect.Height });
+                }
+                if(lines.Count<4 || !IsTarget(frame.WindowHandle,frame.Platform) || Bounds(frame.WindowHandle)!=area ||
+                    !Uncovered(frame.WindowHandle,area)) return null;
+                frame.Width=area.Width; frame.Height=area.Height; frame.CapturedUtc=DateTime.UtcNow;
+                return lines.OrderBy(l=>l.Top).ThenBy(l=>l.Left).ToList();
+            } catch(ElementNotAvailableException) { return null; }
+            catch(InvalidOperationException) { return null; }
+            catch(COMException) { return null; }
+            finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+        }
+
+        public static async Task<WechatFrame> ReadAsync(string platform) {
+            var handle=Find(platform);
+            if(IsIconic(handle)) { ShowWindowAsync(handle,9); await Task.Delay(250); }
+            if(GetForegroundWindow()!=handle) {
+                SetForegroundWindow(handle);
+                await Task.Delay(300);
+            }
+            if(GetForegroundWindow()!=handle) throw new InvalidOperationException("Windows 未能切换到"+platform+"，请将小程序置前。");
+            var frame=new WechatFrame { Platform=platform,WindowHandle=handle };
+            var geometry=new WechatFrame { Platform=platform,WindowHandle=handle };
+            var reading=Task.Run(()=>ReadDocument(geometry));
+            var precise=await Task.WhenAny(reading,Task.Delay(2600))==reading ? await reading : null;
+            if(precise!=null) { geometry.Lines=precise; return geometry; }
+            var engine=OcrEngine.TryCreateFromLanguage(new Language("zh-Hans"));
+            if(engine==null) throw new InvalidOperationException("请安装 Windows 简体中文 OCR 语言功能。");
+            using(var image=Capture(frame)) {
+                var result=await engine.RecognizeAsync(image);
+                foreach(var line in result.Lines) {
+                    WechatLine current=null;
+                    foreach(var word in line.Words.OrderBy(w=>w.BoundingRect.X)) {
+                        var r=word.BoundingRect;
+                        if(current==null || r.X-(current.Left+current.Width)>Math.Max(9,0.85*r.Height)) {
+                            current=new WechatLine { Text=word.Text,Left=r.X,Top=r.Y,Width=r.Width,Height=r.Height };
+                            frame.Lines.Add(current);
+                        } else {
+                            current.Text+=word.Text;
+                            var bottom=Math.Max(current.Top+current.Height,r.Bottom);
+                            current.Top=Math.Min(current.Top,r.Top); current.Height=bottom-current.Top;
+                            current.Width=Math.Max(current.Width,r.Right-current.Left);
+                        }
+                    }
+                }
+            }
+            return frame;
+        }
+
+        private static bool IsCurrent(WechatFrame frame,Rectangle area) {
+            return frame.CapturedUtc>=DateTime.UtcNow.AddSeconds(-10) && frame.Width==area.Width && frame.Height==area.Height &&
+                IsTarget(frame.WindowHandle,frame.Platform) && Uncovered(frame.WindowHandle,area);
+        }
+
+        internal static bool TryClickRecognized(WechatFrame frame,double x,double y) {
+            if(frame==null || double.IsNaN(x) || double.IsNaN(y) || x<0 || y<0 || x>=frame.Width || y>=frame.Height) return false;
+            var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(!IsCurrent(frame,area)) return false;
+                var point=new Point32 { X=area.Left+(int)x,Y=area.Top+(int)y };
+                var child=WindowFromPoint(point);
+                if(child==IntPtr.Zero || GetAncestor(child,2)!=frame.WindowHandle || !ScreenToClient(child,ref point)) return false;
+                var relative=new IntPtr((point.X&0xffff)|((point.Y&0xffff)<<16));
+                if(!PostMessage(child,0x0201,new IntPtr(1),relative)) return false;
+                return PostMessage(child,0x0202,IntPtr.Zero,relative);
+            } finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+        }
+
+        public static bool TryScroll(WechatFrame frame,int wheelDelta) {
+            if(frame==null || wheelDelta==0 || Math.Abs((long)wheelDelta)>1200) return false;
+            var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(!IsCurrent(frame,area)) return false;
+                var point=new Point32 { X=area.Left+area.Width/2, Y=area.Top+area.Height/2 };
+                IntPtr child=WindowFromPoint(point);
+                if(GetAncestor(child,2)!=frame.WindowHandle || child==IntPtr.Zero) return false;
+                return PostMessage(child,0x020A,new IntPtr(wheelDelta<<16),new IntPtr((point.X&0xffff)|((point.Y&0xffff)<<16)));
+            } finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+        }
+
+        public static bool TryRefresh(WechatFrame frame) {
+            if(frame==null) return false;
+            var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(!IsCurrent(frame,area)) return false;
+                var tree=AutomationElement.FromHandle(frame.WindowHandle);
+                var names=new OrCondition(new[]{"刷新","刷新列表","刷新站点"}.Select(n=>(Condition)new PropertyCondition(
+                    AutomationElement.NameProperty,n)).ToArray());
+                var candidates=tree.FindAll(TreeScope.Descendants,new AndCondition(names,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
+                    new PropertyCondition(AutomationElement.IsOffscreenProperty,false),
+                    new PropertyCondition(AutomationElement.IsEnabledProperty,true)));
+                object pattern;
+                if(candidates.Count!=1 || !candidates[0].TryGetCurrentPattern(InvokePattern.Pattern,out pattern)
+                    || !IsCurrent(frame,Bounds(frame.WindowHandle))) return false;
+                ((InvokePattern)pattern).Invoke(); return true;
+            } catch(ElementNotAvailableException) { return false; }
+            catch(InvalidOperationException) { return false; }
+            finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+        }
+    }
+}

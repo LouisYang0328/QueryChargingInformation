@@ -9,7 +9,7 @@ $compiler = Join-Path $env:WinDir 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $framework = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8'
 $refs = @('WindowsBase','PresentationFramework','PresentationCore','System.Xaml') | ForEach-Object { '/r:' + (Join-Path $framework ($_+'.dll')) }
 $runner = Join-Path $testDir 'Verify.exe'
-& $compiler /nologo /platform:x64 /codepage:65001 "/out:$runner" "/r:$app" @refs (Join-Path $PSScriptRoot 'Verify.cs')
+& $compiler /nologo /platform:x64 /codepage:65001 "/out:$runner" "/r:$app" @refs (Join-Path $PSScriptRoot 'Verify.cs') (Join-Path $PSScriptRoot 'WechatPriceChecks.cs')
 if ($LASTEXITCODE) { throw 'Test compilation failed' }
 & $runner
 if ($LASTEXITCODE) { throw 'Regression checks failed' }

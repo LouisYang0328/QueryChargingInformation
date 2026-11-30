@@ -51,12 +51,13 @@ static class Verify
         var blocked=new PortableStore(blockedPath); blocked.Init(); blocked.SaveCache(snap);
         Check(blocked.Warning!=null,"unwritable directory fallback");
 
+        WechatPriceChecks.Run();
         CheckFeeds(root,Catalog.Now);
         var app=new App(); app.InitializeComponent();
         app.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(delegate {}));
         var window=(MainWindow)app.MainWindow; window.UpdateLayout();
         var stations=(ListBox)window.FindName("Stations");
-        Check(stations.Items.Count==0 && ((TextBlock)window.FindName("Status")).Text.Contains("未配置"),"default platform view has no fabricated prices");
+        Check(((DataGrid)window.FindName("WechatGrid")).IsVisible && ((DataGrid)window.FindName("WechatGrid")).Items.Count==0,"default WeChat comparison is empty before refresh");
         var personal=new PersonalQuote { Platform="测试渠道",Station="示例快照站",PriceType="会员价",Observed=Catalog.Now,Total=.9123m };
         using(var stream=File.Create(Path.Combine(root,"data","personal-quote.json")))
             new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(PersonalQuote)).WriteObject(stream,personal);

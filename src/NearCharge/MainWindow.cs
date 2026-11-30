@@ -40,12 +40,12 @@ namespace NearCharge
             Kind.ItemsSource=new[]{"不限","快充","慢充"}; Kind.SelectedIndex=0;
             Sort.ItemsSource=new[]{"距离最近","单价最低"}; Sort.SelectedIndex=0;
             Map.Picked+=row=>{ Stations.SelectedItem=row; Stations.ScrollIntoView(row); };
-            timer.Tick+=(s,e)=>{ if(Catalog.Now>=nextBoundary) Apply(); };
-            Closed+=(s,e)=>timer.Stop();
-            ready=true; EnterPlatformMode(); timer.Start();
+            timer.Tick+=(s,e)=>{ if(scenario!=WechatMode && Catalog.Now>=nextBoundary) Apply(); };
+            Closed+=(s,e)=>{ timer.Stop(); closing=true; };
+            ready=true; EnterWechatMode(); timer.Start();
         }
         private void EnterPlatformMode() {
-            scenario=PlatformMode; cached=false; latitude=longitude=null; snapshot=new Snapshot();
+            ShowWechatBoard(false); scenario=PlatformMode; cached=false; latitude=longitude=null; snapshot=new Snapshot();
             ModeLabel.Text="平台数据  /  Windows 单次定位";
             Map.CenterLabel="查询中心"; Map.Reset();
             locationStatus="系统定位未请求";
@@ -54,6 +54,7 @@ namespace NearCharge
             Apply();
         }
         private void LoadQuery() {
+            ShowWechatBoard(false);
             latitude=longitude=null;
             ModeLabel.Text="模拟数据  /  虚拟示例城区"; Map.CenterLabel="示例中心";
             var now=Catalog.Now;
@@ -75,6 +76,8 @@ namespace NearCharge
             Apply();
         }
         private async void RefreshClick(object sender,RoutedEventArgs e) {
+            if(busy) return;
+            if(scenario==WechatMode) { await RefreshWechatAsync(); return; }
             if(scenario!=PlatformMode) { LoadQuery(); return; }
             if(!latitude.HasValue) { LocateClick(sender,e); return; }
             SetBusy(true);
@@ -97,6 +100,7 @@ namespace NearCharge
             Apply();
         }
         private void Apply() {
+            if(scenario==WechatMode) return;
             long now=Catalog.Now;
             if(cached && now-snapshot.Fetched>=86400) { LoadQuery(); return; }
             var id=(Stations.SelectedItem as Row)?.Station.Id;
@@ -198,9 +202,9 @@ namespace NearCharge
             var panel=new StackPanel { Margin=new Thickness(20) };
             dialog.Content=panel;
             panel.Children.Add(Text("设置与隐私",22,true));
-            panel.Children.Add(Text("附近充电站  v0.2.1  ·  Windows x64 便携原型",13));
+            panel.Children.Add(Text("附近充电站  v0.3.0  ·  Windows x64 便携原型",13));
             panel.Children.Add(Text("数据模式",15,true));
-            var modes=new ComboBox { ItemsSource=new[]{"模拟：三平台可用","模拟：云快充故障","模拟：全部中断（查看缓存）","平台数据：查询真实位置"},SelectedIndex=scenario,Margin=new Thickness(0,5,0,10) };
+            var modes=new ComboBox { ItemsSource=new[]{"模拟：三平台可用","模拟：云快充故障","模拟：全部中断（查看缓存）","平台数据：查询真实位置","微信小程序比价"},SelectedIndex=scenario,Margin=new Thickness(0,5,0,10) };
             panel.Children.Add(modes);
             panel.Children.Add(Text("平台数据从程序目录 data/feeds 读取。为星星充电、云快充、小桔充电分别配置 star、cloud、orange 的授权 JSON 文件或 HTTPS 地址，格式见随包 README。模拟模式使用虚拟站点。"));
             panel.Children.Add(Text("本地保留查询半径、最近一次完整模拟结果（24 小时）及诊断事件。日志仅含时间与事件类型。",13));
@@ -220,7 +224,7 @@ namespace NearCharge
             };
             panel.Children.Add(clear);
             var done=new Button {Content="完成",HorizontalAlignment=HorizontalAlignment.Right,IsDefault=true};
-            done.Click+=(s,a)=>{ if(scenario!=modes.SelectedIndex){ scenario=modes.SelectedIndex; locationStatus="系统定位未请求"; Map.Reset(); if(scenario==PlatformMode) EnterPlatformMode(); else LoadQuery(); } dialog.Close(); };
+            done.Click+=(s,a)=>{ if(scenario!=modes.SelectedIndex){ scenario=modes.SelectedIndex; locationStatus="系统定位未请求"; Map.Reset(); if(scenario==WechatMode) EnterWechatMode(); else if(scenario==PlatformMode) EnterPlatformMode(); else LoadQuery(); } dialog.Close(); };
             panel.Children.Add(done); dialog.ShowDialog();
         }
     }
