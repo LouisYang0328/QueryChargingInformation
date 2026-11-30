@@ -1,6 +1,14 @@
 <Window x:Class="NearCharge.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   Title="附近充电站 · 便携查询" Width="1190" Height="830" MinWidth="780" MinHeight="530" WindowStartupLocation="CenterScreen" Background="#F1F4EF" UseLayoutRounding="True">
   <Window.Resources>
+    <Style x:Key="QuoteMeta" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Style.Triggers>
+        <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+      </Style.Triggers>
+    </Style>
     <DataTemplate x:Key="QuoteCard">
       <Border BorderBrush="#DCE7E1" BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,0,7" Background="#FBFDFB">
         <StackPanel>
@@ -17,15 +25,13 @@
             <TextBlock Text="{Binding FeeSummary}" FontSize="12" Margin="0,0,12,0"/>
           </WrapPanel>
           <WrapPanel Margin="0,4,0,0">
-            <TextBlock Text="{Binding FastPorts}" Foreground="#A14612" FontWeight="SemiBold" Margin="0,0,10,0"/>
-            <TextBlock Text="{Binding SlowPorts}" Foreground="#08745E" FontWeight="SemiBold" Margin="0,0,10,0"/>
-            <TextBlock Text="{Binding OtherPorts}" Foreground="{StaticResource Muted}"/>
-          </WrapPanel>
-          <WrapPanel Margin="0,4,0,0" TextElement.Foreground="{StaticResource Muted}" TextElement.FontSize="11">
-            <TextBlock Text="{Binding ChargeType}" FontWeight="SemiBold" Margin="0,0,8,0"/>
-            <TextBlock Text="{Binding Period}" Margin="0,0,8,0"/>
-            <TextBlock Text="{Binding City}" Margin="0,0,8,0"/>
-            <TextBlock Text="{Binding ReadTime, StringFormat='读取 {0}'}"/>
+            <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding FastPorts, TargetNullValue=''}" Foreground="#A14612" FontWeight="SemiBold"/>
+            <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding SlowPorts, TargetNullValue=''}" Foreground="#08745E" FontWeight="SemiBold"/>
+            <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding OtherPorts, TargetNullValue=''}"/>
+            <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding ChargeTypeNote, TargetNullValue=''}" FontWeight="SemiBold"/>
+            <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding Period, TargetNullValue=''}"/>
+            <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding City, TargetNullValue=''}"/>
+            <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding ReadTime, StringFormat='读取 {0}'}"/>
           </WrapPanel>
         </StackPanel>
       </Border>

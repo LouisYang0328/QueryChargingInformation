@@ -30,6 +30,15 @@ namespace NearCharge
         public string FastPorts { get { return Fast!=null?"快充 "+Fast.Idle+"/"+Fast.Total:null; } }
         public string SlowPorts { get { return Slow!=null?"慢充 "+Slow.Idle+"/"+Slow.Total:null; } }
         public string OtherPorts { get { return Unspecified!=null?"桩型未标明 "+Unspecified.Idle+"/"+Unspecified.Total:null; } }
+        public string ChargeTypeNote {
+            get {
+                if(ChargeType=="快充" && Fast!=null || ChargeType=="慢充" && Slow!=null ||
+                    ChargeType=="快慢充均有" && Fast!=null && Slow!=null ||
+                    ChargeType=="桩型未标明" && (Fast!=null || Slow!=null || Unspecified!=null)) return null;
+                if(ChargeType=="快慢充（报价未区分）" && Fast!=null && Slow!=null) return "报价未区分桩型";
+                return ChargeType;
+            }
+        }
         public string FeeSummary { get { return EnergyValue.HasValue && ServiceValue.HasValue ? "电费 "+Energy+"   服务费 "+Service : "详情分项未读取"; } }
         private static string FormatAmount(decimal? value) { return value?.ToString("0.00###")??"—"; }
         public string ReadTime { get { return Observed.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss",CultureInfo.InvariantCulture); } }

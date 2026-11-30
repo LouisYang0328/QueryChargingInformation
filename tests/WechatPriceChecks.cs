@@ -81,7 +81,7 @@ static class WechatPriceChecks
         split.PortBadges.Add(L("慢",687,381,1));
         var rows=MainWindow.BackgroundRows(split);
         Check(rows[0].Value==.95m && rows[0].FastPorts=="快充 1/2" && rows[0].SlowPorts=="慢充 3/4" &&
-            !rows[0].EnergyValue.HasValue && rows[1].FastPorts==null,
+            rows[0].ChargeTypeNote==null && !rows[0].EnergyValue.HasValue && rows[1].FastPorts==null,
             "background card pairs separate split fast and slow counts to the correct station");
         var didi=Frame(Platforms.Didi,L("附近",190,60,75),L("示例充电站",49,290,270,45),L("1.1km",694,300,63),
             L("1.00",65,409,80,40),L("00",147,426,30,23),L("¥",49,427,14,21),
@@ -94,6 +94,8 @@ static class WechatPriceChecks
         var row=MainWindow.BackgroundRows(national).Single();
         Check(row.PriceType=="列表起价" && row.Value==1.53m && row.SlowPorts=="慢充 4/5",
             "State Grid starting price and slow availability retain their exact meaning");
+        Check(row.ChargeTypeNote==null && new WechatComparisonRow { ChargeType="慢充" }.ChargeTypeNote=="慢充",
+            "charger type is displayed once and retained when its availability is unknown");
         national.Lines.First(l=>l.Text=="闲4").Text="闲9";
         Check(MainWindow.BackgroundRows(national).Single().SlowPorts==null,
             "an availability count greater than the total is excluded");
