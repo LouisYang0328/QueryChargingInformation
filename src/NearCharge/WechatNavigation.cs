@@ -12,11 +12,7 @@ namespace NearCharge
 {
     internal static class WechatNavigation
     {
-        private static readonly string[] panelTitles={"小程序面板","小程序","Mini Programs"};
-        private static readonly string[] clientProcesses={"Weixin","WeChat"};
-        private static readonly string[] panelProcesses={"Weixin","WeChat","WeChatAppEx"};
-        private static readonly string[] recentTitles={"最近使用","最近使用的小程序","我的小程序","最近","Recent","My Mini Programs"};
-        private static readonly string[] detailTitles={"场站详情","站点详情","电站详情","充电站详情"};
+        private static readonly string[] detailTitles={"场站详情","站点详情","电站详情","充电站详情","价格详情","充电价格详情"};
         private static readonly SemaphoreSlim uiWorker=new SemaphoreSlim(1);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd,ref Point point);
@@ -45,46 +41,16 @@ namespace NearCharge
             return boxes;
         }
 
-        internal static Task<bool> TryOpenRecentAsync(string platform) {
-            return RunBounded(token=>{
-                var names=PlatformNames(platform);
-                if(names.Length==0) return false;
-                var panel=OneWindow(panelTitles,panelProcesses);
-                if(panel==null) {
-                    var main=OneWindow(new[]{"微信","WeChat","Weixin"},clientProcesses);
-                    if(main==null) return false;
-                    // Restrict the search to named navigation controls. Chat cards can also contain app names.
-                    var bar=Unique(main,new[]{"导航","导航栏","导航工具栏","Navigation"},
-                        ControlType.ToolBar,ControlType.Pane,ControlType.Group);
-                    if(bar==null || !Invoke(Unique(bar,panelTitles,ControlType.Button),token)) return false;
-                    for(int i=0;i<6 && panel==null && !token.IsCancellationRequested;i++) {
-                        token.WaitHandle.WaitOne(150);
-                        panel=OneWindow(panelTitles,panelProcesses);
-                    }
-                }
-                if(panel==null || token.IsCancellationRequested) return false;
-                // Only launch a tile from an explicitly exposed recent/favorites container.
-                var sections=panel.FindAll(TreeScope.Descendants,Names(recentTitles));
-                foreach(AutomationElement section in sections) {
-                    var role=section.Current.ControlType;
-                    if(role!=ControlType.List && role!=ControlType.Pane && role!=ControlType.Group) continue;
-                    var item=Unique(section,names,ControlType.Button,ControlType.ListItem,ControlType.Hyperlink);
-                    if(Invoke(item,token)) return true;
-                }
-                return false;
-            });
-        }
-
-        internal static Task<bool> TryReturnToListAsync(WechatFrame frame) {
+        internal static Task<bool> TryBackAsync(WechatFrame frame, bool verifiedStation) {
             return RunBounded(token=>{
                 if(frame==null || GetForegroundWindow()!=frame.WindowHandle) return false;
-                if(!frame.Lines.Any(line=>line.Top<frame.Height*.22 &&
+                if(!verifiedStation && !frame.Lines.Any(line=>line.Top<frame.Height*.105 &&
                     detailTitles.Contains(line.Text.Replace(" ","").Trim()))) return false;
                 var root=AutomationElement.FromHandle(frame.WindowHandle);
                 if(!PlatformNames(frame.Platform).Contains(root.Current.Name) ||
                     !IsOwner(root,new[]{"WeChatAppEx"})) return false;
                 var back=Unique(root,new[]{"返回","返回上一页","Back"},ControlType.Button);
-                if(back==null) return ClickBackChevron(frame,token);
+                if(back==null) return ClickBackChevron(frame,token,verifiedStation);
                 var windowBounds=root.Current.BoundingRectangle;
                 var buttonBounds=back.Current.BoundingRectangle;
                 if(buttonBounds.IsEmpty || !windowBounds.Contains(buttonBounds) ||
@@ -94,18 +60,18 @@ namespace NearCharge
             });
         }
 
-        private static bool ClickBackChevron(WechatFrame frame,CancellationToken token) {
+        private static bool ClickBackChevron(WechatFrame frame,CancellationToken token,bool verifiedStation) {
             var heading=frame.Lines.FirstOrDefault(line=>detailTitles.Contains(line.Text.Replace(" ","").Trim())
-                && line.Top<frame.Height*.14 && line.Left>14 && line.Left<frame.Width*.27);
-            if(heading==null || token.IsCancellationRequested) return false;
+                && line.Top<frame.Height*.105 && line.Left>14);
+            if((heading==null && !verifiedStation) || token.IsCancellationRequested) return false;
             var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
             try {
                 var origin=new Point();
                 if(!ClientToScreen(frame.WindowHandle,ref origin)) return false;
-                double scale=GetDpiForWindow(frame.WindowHandle)/96.0;
-                int width=(int)Math.Min(heading.Left-2,58*scale);
-                int y=Math.Max(0,(int)(heading.Top+heading.Height/2-11*scale));
-                int height=(int)(22*scale);
+                double scale=heading==null?Math.Max(GetDpiForWindow(frame.WindowHandle)/96.0,frame.Width/403.0):heading.Height/18.0;
+                int width=(int)Math.Min(heading==null?54*scale:heading.Left-2,54*scale);
+                int y=Math.Max(0,(int)((heading==null?42*scale:heading.Top+heading.Height/2)-14*scale));
+                int height=(int)(28*scale);
                 if(width<16 || height<16 || y+height>frame.Height) return false;
                 using(var image=new Bitmap(width,height)) {
                     using(var graphics=Graphics.FromImage(image))
@@ -116,8 +82,8 @@ namespace NearCharge
                         ink[x,row]=Math.Max(c.R,Math.Max(c.G,c.B))<100;
                     }
                     var candidates=Components((bool[,])ink.Clone()).Where(r=>r.Left>8*scale && r.Right<width-1
-                        && r.Top>0 && r.Bottom<height && r.Width>=5*scale && r.Width<=13*scale
-                        && r.Height>=10*scale && r.Height<=19*scale && IsBackChevron(r,ink)).ToArray();
+                        && r.Top>0 && r.Bottom<height && r.Width>=3*scale && r.Width<=14*scale
+                        && r.Height>=8*scale && r.Height<=20*scale && IsBackChevron(r,ink)).ToArray();
                     if(candidates.Length!=1 || token.IsCancellationRequested) return false;
                     var arrow=candidates[0];
                     return WechatWindow.TryClickRecognized(frame,arrow.Left+arrow.Width/2.0,y+arrow.Top+arrow.Height/2.0);
@@ -140,8 +106,8 @@ namespace NearCharge
         }
 
         private static string[] PlatformNames(string platform) {
-            if(platform==Catalog.Orange || platform=="滴滴充电") return new[]{"滴滴充电","小桔充电"};
-            if(platform==Catalog.Star || platform==Catalog.Cloud) return new[]{platform};
+            if(platform==Platforms.Didi || platform=="滴滴充电") return new[]{"滴滴充电","小桔充电"};
+            if(platform==Platforms.Teld || platform==Platforms.StateGrid) return new[]{platform};
             return new string[0];
         }
         private static Condition Names(string[] names) {
@@ -151,11 +117,6 @@ namespace NearCharge
         private static bool IsOwner(AutomationElement window,string[] processes) {
             using(var process=Process.GetProcessById(window.Current.ProcessId))
                 return processes.Contains(process.ProcessName,StringComparer.OrdinalIgnoreCase);
-        }
-        private static AutomationElement OneWindow(string[] names,string[] processes) {
-            var windows=AutomationElement.RootElement.FindAll(TreeScope.Children,Names(names)).Cast<AutomationElement>()
-                .Where(w=>IsOwner(w,processes) && !w.Current.IsOffscreen).Take(2).ToArray();
-            return windows.Length==1?windows[0]:null;
         }
         private static AutomationElement Unique(AutomationElement parent,string[] names,params ControlType[] roles) {
             var controls=parent.FindAll(TreeScope.Descendants,Names(names)).Cast<AutomationElement>()

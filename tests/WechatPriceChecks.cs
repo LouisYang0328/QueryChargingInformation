@@ -4,39 +4,43 @@ using NearCharge;
 
 static class WechatPriceChecks
 {
-    static WechatLine L(string text,double x,double y,double width=100) {
-        return new WechatLine { Text=text, Left=x, Top=y, Height=16, Width=width };
+    static WechatLine L(string text,double x,double y,double w,double h=31) {
+        return new WechatLine { Text=text,Left=x,Top=y,Width=w,Height=h };
     }
-    static void Check(bool ok, string name) {
-        if(!ok) throw new Exception(name);
-        Console.WriteLine("PASS: "+name);
+
+    static void Check(bool ok,string message) {
+        if(!ok) throw new Exception(message);
+        Console.WriteLine("PASS: "+message);
     }
+
+    static WechatFrame Frame(string platform,params WechatLine[] lines) {
+        return new WechatFrame { Width=800, Height=1496, Platform=platform, Lines=lines.ToList() };
+    }
+
     public static void Run() {
-        var page=WechatPrices.Parse("小桔充电",new[] {
-            L("附近",20,5), L("买券秒杀 0.01元/度",20,40),
-            L("虚构甲充电站",20,70), L("1.1 km",240,70), L("¥",20,125), L("1.35",30,125),L("00 /度",69,125),
-            L("虚构乙快充站",20,190),L("2.3公里",250,190),L("券后¥0.97元/度",20,247),
-            L("虚构丙超充站",20,310),L("320米",250,310),L("非会员价 1.58元/度",20,375)
-        });
-        Check(page.IsNearby && page.Quotes.Count==3 && page.Quotes[0].Total==1.35m && page.Quotes[0].DistanceKm==1.1,
-            "mini program nearby cards retain the right price and distance");
-        Check(!page.Quotes[0].Comparable && page.Quotes[1].PriceType=="优惠价" && !page.Quotes[1].Comparable
-            && page.Quotes[2].Comparable && page.Quotes[2].DistanceKm==.32,"mini program account and coupon price categories");
-        var parts=WechatPrices.Parse("云快充",new[]{L("附近",0,0),L("虚构甲充电站",0,60),L("电费 0.99元/度",0,95),
-            L("虚构乙充电站",0,150),L("服务费",0,185),L("0.21元/度",0,210),L("虚构丙充电站",0,280),L("¥0.88元/度起",0,320)});
-        Check(parts.Quotes.Count==1 && parts.Quotes[0].Station=="虚构丙充电站" && parts.Quotes[0].PriceType=="起价" && !parts.Quotes[0].Comparable,
-            "mini program fee components and starting prices never ranked as current totals");
-        var detail= new[] { L("场站详情",12,4),L("充电时段",22,74),L("会员价(元/度)",120,74),
-            L("电费",230,74),L("服务费",310,74),L("当前时段",22,99),L("16:00-23:00",22,125),
-            L("1.3500",120,125),L("1.2500",230,125),L("0.1000",310,125) };
-        var q=WechatPrices.ParseDetail("小桔充电",detail,"虚构甲充电站").Quotes.Single();
-        Check(q.Station=="虚构甲充电站" && q.PriceType=="会员价" && !q.Comparable && q.Service==.1m && q.Energy==1.25m && q.Total==1.35m
-            && q.Period=="16:00-23:00","mini program active tariff matched with checked component sum");
-        var footer=detail.Where(line=>line.Text!="当前时段").Concat(new[]{L("当前时段 16:00～23:00",20,250)});
-        Check(WechatPrices.ParseDetail("小桔充电",footer,"虚构甲充电站").Quotes.Single().Service==.10m,
-            "detail footer verifies tariff when accessibility omits the table badge");
-        Check(WechatPrices.Parse("小桔充电",detail).Quotes.Count==0,"unverified station not inferred from price-only page");
-        detail[detail.Length-1]=L("0.9000",310,125);
-        Check(WechatPrices.ParseDetail("小桔充电",detail,"虚构甲充电站").Quotes.Count==0,"inconsistent OCR numbers rejected");
+        var now=new DateTimeOffset(2026,11,30,19,32,0,TimeSpan.FromHours(8));
+        var stateGrid=Frame(Platforms.StateGrid,L("充电时段",52,970,103),L("价格(元/度)",278,970,128),
+            L("电费",481,970,52),L("服务费",616,970,78),L("当前时段",65,1041,81,25),L("1.57",266,1085,76,48),
+            L("1.1225",477,1093,78),L("0.4475",624,1093,78),L("16:00-23:00",76,1094,140));
+        var national=WechatPrices.CurrentTariff(stateGrid,now);
+        Check(national!=null && national.Total==1.57m && national.Service==.4475m,"State Grid current tariff and fee precision");
+        var didi=Frame(Platforms.Didi,L("会员价(元/度)",275,778,135),L("电费",510,778,44),
+            L("服务费",621,778,63),L("16:00-23:00",73,868,122),L("1.3500",270,853,130,55),
+            L("1.2500",511,866,80),L("0.1000",620,866,80),L("当前时段 16:00～23:00",35,1387,200));
+        var member=WechatPrices.CurrentTariff(didi,now);
+        Check(member!=null && member.PriceType=="会员价" && member.Energy==1.25m,"DiDi current tariff retains the membership condition");
+        var teld=Frame(Platforms.Teld,L("充电时段",44,161,116),L("价格",295,161,52),L("电费",466,161,56),L("服务费",636,161,84),
+            L("挂牌价",297,829,76),L("当前时段",76,829,108),L("16:00-23:00",42,873,168),
+            L("1.3100",300,871,75),L("0.7100",466,871,76),L("0.6000",638,871,76));
+        var listed=WechatPrices.CurrentTariff(teld,now);
+        Check(listed!=null && listed.PriceType=="挂牌价" && listed.Total==1.31m,"TELD price detail separates all three values");
+        Check(WechatPrices.CurrentTariff(teld,now.AddHours(4))==null,"expired price period is rejected");
+        teld.Lines.Last().Text="0.9800";
+        Check(WechatPrices.CurrentTariff(teld,now)==null,"inconsistent fee arithmetic is rejected");
+        var list=Frame(Platforms.StateGrid,L("示例市",25,68,85),L("搜索充电站",246,71,142),L("示例市北门公共充电站",217,915,512,84),
+            L("距您",245,1018,45),L("744m",289,1018,53),L("1.57",49,1072,74,47),L("元/度起(含服务费)",122,1091,161));
+        var place=WechatPrices.Stations(list).Single();
+        Check(place.DistanceKm==.744 && WechatPrices.City(list)=="示例" && WechatPrices.CurrentTariff(list,now)==null,
+            "nearby station bound to its distance; starting price not treated as a tariff");
     }
 }

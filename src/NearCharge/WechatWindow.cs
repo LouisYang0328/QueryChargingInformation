@@ -64,8 +64,8 @@ namespace NearCharge
             var name=new System.Text.StringBuilder(256);
             GetWindowText(handle,name,name.Capacity);
             var title=name.ToString();
-            bool match=(platform==Catalog.Star && title==Catalog.Star) || (platform==Catalog.Cloud && title==Catalog.Cloud)
-                || ((platform==Catalog.Orange || platform=="滴滴充电") && (title==Catalog.Orange || title=="滴滴充电"));
+            bool match=(platform==Platforms.Teld && title==Platforms.Teld) || (platform==Platforms.StateGrid && title==Platforms.StateGrid)
+                || ((platform==Platforms.Didi || platform=="滴滴充电") && (title==Platforms.Didi || title=="滴滴充电"));
             if(!match || !IsWindowVisible(handle)) return false;
             int pid; GetWindowThreadProcessId(handle,out pid);
             try {
@@ -156,36 +156,41 @@ namespace NearCharge
                 var area=Bounds(frame.WindowHandle);
                 if(!IsTarget(frame.WindowHandle,frame.Platform) || area.Height<100 || area.Width<100 ||
                     !Uncovered(frame.WindowHandle,area)) return null;
-                AutomationElement document=null;
-                foreach(double fraction in new[]{0.30,0.54,0.78}) {
-                    var candidate=HitDocument(frame.WindowHandle,area.Left+area.Width/2,area.Top+(int)(area.Height*fraction));
-                    if(candidate==null) continue;
-                    if(document!=null && !Automation.Compare(document,candidate)) return null;
-                    document=candidate;
-                }
-                if(document==null) return null;
-                // WeChat hosts consecutive page frames as siblings within AppIndex.
-                // Its provider can report the containing document for a hit on the
-                // active detail page while still returning the old page underneath.
                 var pageFrames=AutomationElement.FromHandle(frame.WindowHandle).FindAll(TreeScope.Descendants,new AndCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
                     new PropertyCondition(AutomationElement.NameProperty,"Page-Frame"),
                     new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-                if(pageFrames.Count>0) document=pageFrames[pageFrames.Count-1];
+                AutomationElement document=pageFrames.Count==0?null:pageFrames[pageFrames.Count-1];
+                if(document==null) {
+                    foreach(double fraction in new[]{0.30,0.54,0.78}) {
+                        var candidate=HitDocument(frame.WindowHandle,area.Left+area.Width/2,area.Top+(int)(area.Height*fraction));
+                        if(candidate==null) continue;
+                        if(document!=null && !Automation.Compare(document,candidate)) return null;
+                        document=candidate;
+                    }
+                    if(document==null) return null;
+                }
+                var root=AutomationElement.FromHandle(frame.WindowHandle);
+                var visible=new PropertyCondition(AutomationElement.IsOffscreenProperty,false);
+                var lineType=new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text);
+                var tariffBadge=new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Image),
+                    new PropertyCondition(AutomationElement.NameProperty,"当前时段"));
                 var lines=new List<WechatLine>();
-                var texts=document.FindAll(TreeScope.Descendants,new AndCondition(
-                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text),
-                    new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-                // Bound work on pages with an unusually large virtual accessibility tree.
+                var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","场站详情","站点详情","电站详情"}
+                    .Select(n=>(Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
+                var navigation=root.FindAll(TreeScope.Descendants,new AndCondition(visible,lineType,navTitles));
+                var texts=document.FindAll(TreeScope.Descendants,new AndCondition(visible,new OrCondition(lineType,tariffBadge)));
                 if(texts.Count>1200) return null;
-                foreach(AutomationElement text in texts) {
+                foreach(AutomationElement text in texts.Cast<AutomationElement>().Concat(navigation.Cast<AutomationElement>()
+                    .Where(item=>item.Current.BoundingRectangle.Bottom<area.Top+area.Height*.105))) {
                     var rect=text.Current.BoundingRectangle;
                     if(rect.IsEmpty || rect.Width<1 || rect.Height<1 || rect.Left<area.Left-1 || rect.Right>area.Right+1 ||
                         rect.Top<area.Top-1 || rect.Bottom>area.Bottom+1) continue;
                     var value=text.Current.Name;
                     if(string.IsNullOrWhiteSpace(value)) continue;
-                    lines.Add(new WechatLine { Text=value.Trim(), Left=rect.Left-area.Left, Top=rect.Top-area.Top,
-                        Width=rect.Width, Height=rect.Height });
+                    var line=new WechatLine { Text=value.Trim(), Left=rect.Left-area.Left, Top=rect.Top-area.Top,
+                        Width=rect.Width, Height=rect.Height };
+                    if(!lines.Any(x=>x.Text==line.Text && x.Left==line.Left && x.Top==line.Top)) lines.Add(line);
                 }
                 if(lines.Count<4 || !IsTarget(frame.WindowHandle,frame.Platform) || Bounds(frame.WindowHandle)!=area ||
                     !Uncovered(frame.WindowHandle,area)) return null;
@@ -266,26 +271,5 @@ namespace NearCharge
             } finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
         }
 
-        public static bool TryRefresh(WechatFrame frame) {
-            if(frame==null) return false;
-            var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
-            try {
-                var area=Bounds(frame.WindowHandle);
-                if(!IsCurrent(frame,area)) return false;
-                var tree=AutomationElement.FromHandle(frame.WindowHandle);
-                var names=new OrCondition(new[]{"刷新","刷新列表","刷新站点"}.Select(n=>(Condition)new PropertyCondition(
-                    AutomationElement.NameProperty,n)).ToArray());
-                var candidates=tree.FindAll(TreeScope.Descendants,new AndCondition(names,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
-                    new PropertyCondition(AutomationElement.IsOffscreenProperty,false),
-                    new PropertyCondition(AutomationElement.IsEnabledProperty,true)));
-                object pattern;
-                if(candidates.Count!=1 || !candidates[0].TryGetCurrentPattern(InvokePattern.Pattern,out pattern)
-                    || !IsCurrent(frame,Bounds(frame.WindowHandle))) return false;
-                ((InvokePattern)pattern).Invoke(); return true;
-            } catch(ElementNotAvailableException) { return false; }
-            catch(InvalidOperationException) { return false; }
-            finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
-        }
     }
 }
