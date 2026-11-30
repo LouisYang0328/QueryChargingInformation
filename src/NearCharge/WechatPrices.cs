@@ -20,6 +20,32 @@ namespace NearCharge
         internal int Idle, Total;
     }
 
+    internal sealed class StateGridConnectorHints
+    {
+        private IntPtr handle;
+        // Keep connector type and capacity only. The idle count always comes from
+        // the current read, and the mapping only applies to the same window session.
+        private readonly Dictionary<(string Station,int Total),bool> known = new Dictionary<(string,int),bool>();
+
+        internal void Apply(IntPtr window,bool minimized,IEnumerable<WechatComparisonRow> rows) {
+            if(handle!=window) { known.Clear(); handle=window; }
+            foreach(var row in rows) {
+                var name=WechatPrices.Clean(row.Station);
+                if(!minimized && row.Unspecified==null && (row.Fast!=null ^ row.Slow!=null)) {
+                    if(known.Count>=512) known.Clear();
+                    known[(name,(row.Fast??row.Slow).Total)]=row.Fast!=null;
+                    continue;
+                }
+                if(!minimized || row.Fast!=null || row.Slow!=null || row.Unspecified==null ||
+                    !known.TryGetValue((name,row.Unspecified.Total),out bool isFast)) continue;
+                if(isFast) row.Fast=row.Unspecified;
+                else row.Slow=row.Unspecified;
+                row.Unspecified=null;
+                row.ChargeType=isFast?"快充":"慢充";
+            }
+        }
+    }
+
     internal sealed class WechatTariff
     {
         internal decimal Total, Energy, Service;
@@ -108,17 +134,19 @@ namespace NearCharge
         internal static List<WechatStation> Stations(WechatFrame frame,bool readOnly=false) {
             var found=new List<WechatStation>();
             if(!Nearby(frame)) return found;
+            bool loadedList=readOnly && frame.NearbyListLines.Count>0;
+            var listLines=loadedList?frame.NearbyListLines:frame.Lines;
             // DiDi keeps its filters and a coupon strip over the scrollable card list.
             // A card still reported behind either strip is not an actionable station.
             bool didi=frame.Platform==Platforms.Didi;
-            double top=frame.Height*(didi?(readOnly?.18:.21):.17);
-            double bottom=frame.Height*(didi?.822:.91);
-            foreach(var distance in frame.Lines.Where(l=>Y(l)>top && Y(l)<bottom)) {
+            double top=loadedList?double.NegativeInfinity:frame.Height*(didi?(readOnly?.18:.21):.17);
+            double bottom=loadedList?double.PositiveInfinity:frame.Height*(didi?.822:.91);
+            foreach(var distance in listLines.Where(l=>Y(l)>top && Y(l)<bottom)) {
                 var match=Distance.Match(Clean(distance.Text));
                 if(!match.Success) continue;
                 double km=double.Parse(match.Groups[1].Value,CultureInfo.InvariantCulture);
                 if(match.Groups[2].Value=="m" || match.Groups[2].Value=="米") km/=1000;
-                var title=frame.Lines.Where(l=>X(l)<frame.Width*.78 && l.Left>frame.Width*.025
+                var title=listLines.Where(l=>X(l)<frame.Width*.78 && l.Left>frame.Width*.025
                     && Y(l)>top && Y(l)<bottom && l.Height>=distance.Height*.96
                     && (frame.Platform==Platforms.StateGrid
                         ? Y(distance)-Y(l)>frame.Width*.038 && Y(distance)-Y(l)<frame.Width*.19 && StationEnd.IsMatch(Clean(l.Text))
@@ -127,32 +155,38 @@ namespace NearCharge
                             && Regex.IsMatch(Clean(l.Text),@"充电|超充|快充|新能源|广场"))))
                     .OrderBy(l=>Math.Abs(Y(distance)-Y(l))).FirstOrDefault();
                 if(title==null || Clean(title.Text).Length<4 || found.Any(s=>s.Name==title.Text)) continue;
-                var connector=Connectors(frame.Lines.Where(l=>Y(l)>=Y(title) && Y(l)<Y(title)+frame.Width*.27 &&
+                var connector=Connectors(listLines.Where(l=>Y(l)>=Y(title) && Y(l)<Y(title)+frame.Width*.27 &&
                     l.Left>frame.Width*.66));
                 found.Add(new WechatStation { Name=title.Text,DistanceKm=km,Title=title,Connector=connector });
             }
-            foreach(var station in found) ReadPortCounts(frame,station,CardLines(frame,station,found));
+            foreach(var station in found) ReadPortCounts(frame,station,CardLines(frame,station,found,readOnly));
             return found.OrderBy(s=>s.DistanceKm).ToList();
         }
 
-        internal static WechatLine[] CardLines(WechatFrame frame,WechatStation station,IEnumerable<WechatStation> cards) {
+        internal static WechatLine[] CardLines(WechatFrame frame,WechatStation station,IEnumerable<WechatStation> cards,bool readOnly=false) {
+            bool loadedList=readOnly && frame.NearbyListLines.Count>0;
+            var listLines=loadedList?frame.NearbyListLines:frame.Lines;
             double top=Y(station.Title);
             double bottom=cards.Where(s=>Y(s.Title)>top).Select(s=>Y(s.Title)-s.Title.Height*.5)
-                .DefaultIfEmpty(frame.Height*.91).Min();
-            return frame.Lines.Where(l=>Y(l)>=top && Y(l)<Math.Min(bottom,top+frame.Width*.32)).ToArray();
+                .DefaultIfEmpty(loadedList?double.PositiveInfinity:frame.Height*.91).Min();
+            return listLines.Where(l=>Y(l)>=top && Y(l)<Math.Min(bottom,top+frame.Width*.32)).ToArray();
         }
 
         private static readonly Regex IdleCount=new Regex(@"(?:空闲|闲)(\d{1,3})(?:/共?|共)(\d{1,3})(?!\d)");
         private static readonly Regex IdlePrefix=new Regex(@"^(?:(?:快|慢)(?:充(?:桩)?)?)?(?:空闲|闲)(?:\d|$)");
+        private static readonly Regex IdlePart=new Regex(@"^[\d/共]+$");
 
         private static void ReadPortCounts(WechatFrame frame,WechatStation station,WechatLine[] card) {
             foreach(var marker in card.Where(l=>l.Left>frame.Width*.59 && IdlePrefix.IsMatch(Clean(l.Text)))) {
-                var neighbor=card.Where(l=>l.Left>marker.Left && l.Left-l.Width*.04<=marker.Left+marker.Width+marker.Height*2.8
-                    && Math.Abs(Y(l)-Y(marker))<Math.Max(l.Height,marker.Height)*.35).OrderBy(l=>l.Left);
+                var neighbor=card.Where(l=>l.Left>=marker.Left+marker.Width*.8 &&
+                    Math.Abs(Y(l)-Y(marker))<Math.Max(l.Height,marker.Height)*.35 &&
+                    IdlePart.IsMatch(Clean(l.Text))).OrderBy(l=>l.Left);
                 string countText=Clean(marker.Text);
+                double right=marker.Left+marker.Width;
                 foreach(var part in neighbor) {
-                    if(!Regex.IsMatch(Clean(part.Text),@"^[\d/共]+$")) break;
+                    if(IdleCount.IsMatch(countText) || part.Left-right>marker.Height*.45) break;
                     countText+=Clean(part.Text);
+                    right=part.Left+part.Width;
                 }
                 var count=IdleCount.Match(countText);
                 if(!count.Success || !int.TryParse(count.Groups[1].Value,out int idle) ||

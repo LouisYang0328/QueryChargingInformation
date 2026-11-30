@@ -21,9 +21,9 @@
             </StackPanel>
             <TextBlock Grid.Column="1" Text="{Binding Distance}" FontSize="11" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
           </Grid>
-          <WrapPanel>
-            <TextBlock Text="{Binding FeeSummary}" FontSize="12" Margin="0,0,12,0"/>
-          </WrapPanel>
+          <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding FeeSummary, TargetNullValue=''}" FontSize="12"
+                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Window}}"
+                     Margin="0,0,12,0"/>
           <WrapPanel Margin="0,4,0,0">
             <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding FastPorts, TargetNullValue=''}" Foreground="#A14612" FontWeight="SemiBold"/>
             <TextBlock Style="{StaticResource QuoteMeta}" Text="{Binding SlowPorts, TargetNullValue=''}" Foreground="#08745E" FontWeight="SemiBold"/>

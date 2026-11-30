@@ -39,7 +39,7 @@ namespace NearCharge
                 return ChargeType;
             }
         }
-        public string FeeSummary { get { return EnergyValue.HasValue && ServiceValue.HasValue ? "电费 "+Energy+"   服务费 "+Service : "详情分项未读取"; } }
+        public string FeeSummary { get { return EnergyValue.HasValue && ServiceValue.HasValue ? "电费 "+Energy+"   服务费 "+Service : null; } }
         private static string FormatAmount(decimal? value) { return value?.ToString("0.00###")??"—"; }
         public string ReadTime { get { return Observed.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss",CultureInfo.InvariantCulture); } }
     }
@@ -103,6 +103,7 @@ namespace NearCharge
         private readonly SupplierQuotes[] suppliers = {
             new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid)
         };
+        private readonly StateGridConnectorHints stateGridHints=new StateGridConnectorHints();
 
         private async Task RefreshSilentlyAsync() {
             RefreshButton.IsEnabled=DetailButton.IsEnabled=false;
@@ -133,6 +134,7 @@ namespace NearCharge
                 var frame=await WechatWindow.ReadBackgroundAsync(supplier.Platform);
                 var rows=await Task.Run(()=>BackgroundRows(frame));
                 await WaitUntilReading();
+                if(frame.Platform==Platforms.StateGrid) stateGridHints.Apply(frame.WindowHandle,frame.IsMinimized,rows);
                 foreach(var row in rows) supplier.AddVerified(row);
                 supplier.Status=rows.Count>0 ? "后台读取 "+supplier.Rows.Count+" 站 · 桩数为空闲／总数" :
                     WechatPrices.IsPromotion(frame) ? "当前为活动页，请返回附近列表" : "请打开附近列表或含分项价格的站点页";
@@ -150,7 +152,7 @@ namespace NearCharge
             if(WechatPrices.IsPromotion(frame)) return rows;
             var cards=WechatPrices.Stations(frame,true);
             foreach(var station in cards.Take(SupplierQuotes.Limit)) {
-                var amount=WechatPrices.CardPrice(frame,WechatPrices.CardLines(frame,station,cards),out string type);
+                var amount=WechatPrices.CardPrice(frame,WechatPrices.CardLines(frame,station,cards,true),out string type);
                 rows.Add(new WechatComparisonRow { Platform=frame.Platform,Station=station.Name,
                     City=WechatPrices.CityFromStation(station.Name)??(frame.Platform==Platforms.Didi?null:WechatPrices.City(frame)),
                     DistanceKm=station.DistanceKm,ChargeType=station.Connector??"桩型未标明",
