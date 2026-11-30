@@ -45,6 +45,13 @@ namespace NearCharge
             return action && !Nearby(frame) && !frame.Lines.Any(l=>Clean(l.Text)=="扫码充电" || Clean(l.Text)=="充电时段");
         }
 
+        internal static bool HasStationControls(WechatFrame frame) {
+            if(Nearby(frame)) return false;
+            var labels=new HashSet<string>(frame.Lines.Select(l=>Clean(l.Text)));
+            return labels.Contains("扫码充电") || (frame.Platform==Platforms.Teld &&
+                labels.Contains("价格信息") && labels.Contains("终端") && labels.Contains("电站") && labels.Contains("周边"));
+        }
+
         internal static string ConnectorForStation(WechatFrame frame) {
             var counts=frame.ConnectorLabels.Select(l=>ConnectorCount.Match(Clean(l))).Where(m=>m.Success).ToArray();
             bool fast=counts.Any(m=>m.Groups[1].Value.StartsWith("快") && int.Parse(m.Groups[2].Value)>0);

@@ -279,9 +279,7 @@ namespace NearCharge
             return (frame,tariff);
         }
 
-        private static bool IsStationShell(WechatFrame frame) {
-            return !WechatPrices.Nearby(frame) && frame.Lines.Any(l=>WechatPrices.Clean(l.Text)=="扫码充电");
-        }
+        private static bool IsStationShell(WechatFrame frame) { return WechatPrices.HasStationControls(frame); }
 
         private async Task<WechatFrame> ReturnToNearby(WechatFrame frame,WechatStation station,bool wasPricePage) {
             bool pricePage=wasPricePage;
