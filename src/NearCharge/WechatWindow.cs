@@ -177,7 +177,7 @@ namespace NearCharge
                 var tariffBadge=new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Image),
                     new PropertyCondition(AutomationElement.NameProperty,"当前时段"));
                 var lines=new List<WechatLine>();
-                var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","场站详情","站点详情","电站详情","滴滴充电有礼","领券中心","充电有礼","充电券包","特省钱","优惠活动","广告详情","快充桩","慢充桩"}
+                var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","场站详情","站点详情","电站详情","滴滴充电有礼","领券中心","充电有礼","充电券包","特省钱","优惠活动","广告详情","移动积分兑换","快充桩","慢充桩"}
                     .Select(n=>(Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
                 var navigation=root.FindAll(TreeScope.Descendants,new AndCondition(visible,lineType,navTitles));
                 var texts=document.FindAll(TreeScope.Descendants,new AndCondition(visible,new OrCondition(lineType,tariffBadge)));

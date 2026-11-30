@@ -158,8 +158,9 @@ namespace NearCharge
                 frame=await ReadAfterNavigation(platform);
             if(platform==Platforms.StateGrid && !closing && await WechatNavigation.TryExpandStateGridAsync(frame))
                 frame=await ReadAfterNavigation(platform);
+            if(platform==Platforms.Teld) frame=await PreferNearestTeld(frame);
             string city=platform==Platforms.Didi?null:WechatPrices.City(frame);
-            int inspected=0, unavailable=0;
+            int inspected=0, unavailable=0, outside=0;
             string stopReason="没有更多可识别站点";
             for(int i=0;i<MaxStationAttempts && supplier.Rows.Count<SupplierQuotes.Limit && !closing;i++) {
                 var candidate=await FindNextStation(frame,attempted);
@@ -183,6 +184,13 @@ namespace NearCharge
                     frame=await WaitForFrame(platform,WechatPrices.Nearby);
                     continue;
                 }
+                WechatPrices.ReadStationLocation(frame,station);
+                if(!string.IsNullOrEmpty(city) && !string.IsNullOrEmpty(station.City) && station.City!=city) {
+                    outside++;
+                    frame=await ReturnToNearby(frame,station,false);
+                    if(!WechatPrices.Nearby(frame)) { stopReason="未能回到附近列表"; break; }
+                    continue;
+                }
                 station.Connector=WechatPrices.ConnectorForStation(frame)??station.Connector;
                 if(station.Connector==null) {
                     station.Connector=await WechatWindow.ReadConnectorBadgeAsync(frame);
@@ -199,7 +207,22 @@ namespace NearCharge
                 if(!WechatPrices.Nearby(frame)) { stopReason="未能回到附近列表"; break; }
             }
             if(supplier.Rows.Count==SupplierQuotes.Limit) return "已核对 10 站";
-            return "尝试 "+inspected+" 站，"+unavailable+" 站未取得分项 · "+stopReason;
+            return "尝试 "+inspected+" 站，"+unavailable+" 站未取得分项"+
+                (outside>0?"，"+outside+" 站异地 · ":" · ")+stopReason;
+        }
+
+        private async Task<WechatFrame> PreferNearestTeld(WechatFrame frame) {
+            var current=frame.Lines.FirstOrDefault(l=>l.Top<frame.Height*.36 && l.Left<frame.Width*.25 &&
+                (WechatPrices.Clean(l.Text)=="综合排序" || WechatPrices.Clean(l.Text)=="价格最低"));
+            if(closing || current==null ||
+                !WechatWindow.TryClickRecognized(frame,current.Left+current.Width/2,current.Top+current.Height/2)) return frame;
+            frame=await ReadAfterNavigation(frame.Platform);
+            if(!frame.Lines.Any(l=>l.Top>frame.Height*.5 && WechatPrices.Clean(l.Text)=="排序")) return frame;
+            var closest=frame.Lines.Where(l=>l.Top>frame.Height*.60 && WechatPrices.Clean(l.Text)=="距离最近").ToArray();
+            if(!closing && closest.Length==1 &&
+                WechatWindow.TryClickRecognized(frame,closest[0].Left+closest[0].Width/2,closest[0].Top+closest[0].Height/2))
+                frame=await WaitForFrame(frame.Platform,WechatPrices.Nearby);
+            return frame;
         }
 
         private async Task<(WechatFrame Frame,WechatStation Station)> FindNextStation(WechatFrame frame,HashSet<string> attempted) {
@@ -227,10 +250,12 @@ namespace NearCharge
         private async Task<(WechatFrame Frame,WechatTariff Tariff)> ReadStationTariff(WechatFrame frame,WechatStation station) {
             if(frame.Platform==Platforms.Didi) return await ReadDidiTariff(frame);
             var tariff=WechatPrices.CurrentTariff(frame,DateTimeOffset.Now);
-            for(int attempt=0;attempt<4 && !closing;attempt++) {
+            for(int attempt=0;attempt<5 && !closing;attempt++) {
                 var link=WechatPrices.PriceLink(frame);
-                bool canOpen=link!=null && (frame.Platform!=Platforms.Teld || link.Top<frame.Height*.64 || attempt>=2);
-                if(canOpen && WechatWindow.TryClickRecognized(frame,link.Left+link.Width*.45,link.Top+link.Height/2)) {
+                // TELD's coupon floats over the right side of the station page.
+                // Scroll the link higher before clicking its left edge.
+                bool canOpen=link!=null && (frame.Platform!=Platforms.Teld || link.Top+link.Height<frame.Height*.575);
+                if(canOpen && WechatWindow.TryClickRecognized(frame,link.Left+link.Width*.22,link.Top+link.Height/2)) {
                     frame=await WaitForFrame(frame.Platform,IsPricePage);
                     if(IsPricePage(frame)) {
                         for(int scroll=0;scroll<4 && !closing;scroll++) {
@@ -277,7 +302,7 @@ namespace NearCharge
         }
 
         private static WechatComparisonRow ToRow(string platform,string city,WechatStation station,WechatTariff tariff) {
-            return new WechatComparisonRow { Platform=platform,Station=station.Name,City=city??WechatPrices.CityFromStation(station.Name),
+            return new WechatComparisonRow { Platform=platform,Station=station.Name,City=station.City??city??WechatPrices.CityFromStation(station.Name),
                 Value=tariff.Total,EnergyValue=tariff.Energy,ServiceValue=tariff.Service,PriceType=tariff.PriceType,
                 ChargeType=(tariff.Connector??station.Connector)=="快慢充均有"?"快慢充（报价未区分）":
                     tariff.Connector??station.Connector??"桩型未标明",

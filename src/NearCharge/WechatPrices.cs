@@ -9,7 +9,7 @@ namespace NearCharge
 {
     internal sealed class WechatStation
     {
-        internal string Name, Connector;
+        internal string Name, Connector, City;
         internal double DistanceKm;
         internal WechatLine Title;
     }
@@ -40,8 +40,8 @@ namespace NearCharge
 
         internal static bool IsPromotion(WechatFrame frame) {
             if(frame.Lines.Any(l=>l.Top<frame.Height*.105 &&
-                Regex.IsMatch(Clean(l.Text),@"^(?:滴滴充电有礼|充电有礼|充电券包|领券中心|特省钱|优惠活动|广告详情)$"))) return true;
-            bool action=frame.Lines.Any(l=>Regex.IsMatch(Clean(l.Text),@"^(?:立即购买|立即抢|进入小游戏|立即领取|查看广告详情)$"));
+                Regex.IsMatch(Clean(l.Text),@"^(?:滴滴充电有礼|充电有礼|充电券包|领券中心|特省钱|优惠活动|广告详情|移动积分兑换)$"))) return true;
+            bool action=frame.Lines.Any(l=>Regex.IsMatch(Clean(l.Text),@"^(?:立即购买|立即抢|进入小游戏|立即领取|查看广告详情|登录兑券)$"));
             return action && !Nearby(frame) && !frame.Lines.Any(l=>Clean(l.Text)=="扫码充电" || Clean(l.Text)=="充电时段");
         }
 
@@ -125,6 +125,18 @@ namespace NearCharge
                 return l.Top<frame.Height*.4 && (text==name ||
                     (name.Length>=6 && text.Length-name.Length<=2 && text.EndsWith(name,StringComparison.Ordinal)));
             });
+        }
+
+        internal static void ReadStationLocation(WechatFrame frame,WechatStation station) {
+            station.City=frame.Lines.Where(l=>l.Top<frame.Height*.62 && Clean(l.Text).Contains("省"))
+                .Select(l=>CityFromStation(l.Text)).FirstOrDefault(city=>!string.IsNullOrEmpty(city))
+                ??CityFromStation(station.Name);
+            if(frame.Platform!=Platforms.Teld) return;
+            var nearAddress=frame.Lines.Where(l=>l.Left>frame.Width*.68 && l.Top>frame.Height*.13 && l.Top<frame.Height*.60)
+                .Select(l=>Distance.Match(Clean(l.Text))).FirstOrDefault(m=>m.Success);
+            if(nearAddress==null) return;
+            double km=double.Parse(nearAddress.Groups[1].Value,CultureInfo.InvariantCulture);
+            station.DistanceKm=nearAddress.Groups[2].Value=="m" || nearAddress.Groups[2].Value=="米"?km/1000:km;
         }
 
         internal static WechatStation OpenDidiStation(WechatFrame frame) {

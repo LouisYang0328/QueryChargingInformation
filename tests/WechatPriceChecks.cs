@@ -57,7 +57,13 @@ static class WechatPriceChecks
         slow.ConnectorLabels=new[]{"快充 2","慢充 5"};
         Check(WechatPrices.ConnectorForStation(slow)=="快慢充均有","known mixed connector availability");
         Check(WechatPrices.IsPromotion(Frame(Platforms.Didi,L("滴滴充电有礼",290,70,205))) &&
+            WechatPrices.IsPromotion(Frame(Platforms.Teld,L("移动积分兑换",290,70,205))) &&
             !WechatPrices.IsPromotion(Frame(Platforms.Didi,L("附近",210,80,85),L("立即领取",248,210,120))),
             "full promotion page detected without treating an inline banner as a full page");
+        var otherCity=new WechatStation { Name="示例广场充电站", DistanceKm=.6 };
+        WechatPrices.ReadStationLocation(Frame(Platforms.Teld,L("浙江省杭州市示例区示例路",40,310,390),
+            L("61.1km",660,315,100)),otherCity);
+        Check(otherCity.City=="杭州" && otherCity.DistanceKm==61.1,
+            "TELD station details override misleading recommendation distance");
     }
 }
