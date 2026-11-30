@@ -29,6 +29,8 @@ static class WechatPriceChecks
             L("1.2500",511,866,80),L("0.1000",620,866,80),L("当前时段 16:00～23:00",35,1387,200));
         var member=WechatPrices.CurrentTariff(didi,now);
         Check(member!=null && member.PriceType=="会员价" && member.Energy==1.25m,"DiDi current tariff retains the membership condition");
+        didi.Lines[0].Text="滴滴价(元/度)";
+        Check(WechatPrices.CurrentTariff(didi,now).PriceType=="滴滴价","DiDi channel label is retained");
         var teld=Frame(Platforms.Teld,L("充电时段",44,161,116),L("价格",295,161,52),L("电费",466,161,56),L("服务费",636,161,84),
             L("挂牌价",297,829,76),L("当前时段",76,829,108),L("16:00-23:00",42,873,168),
             L("1.3100",300,871,75),L("0.7100",466,871,76),L("0.6000",638,871,76));

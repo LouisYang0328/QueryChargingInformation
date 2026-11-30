@@ -22,7 +22,7 @@ namespace NearCharge
 
     internal static class WechatPrices
     {
-        private static readonly Regex Distance = new Regex(@"^(?:距您|距离|约)*([0-9]+(?:\.[0-9]+)?)(km|m|公里|千米|米)$",RegexOptions.IgnoreCase);
+        private static readonly Regex Distance = new Regex(@"^(?:距离您|距您|距离|约)*([0-9]+(?:\.[0-9]+)?)(km|m|公里|千米|米)$",RegexOptions.IgnoreCase);
         private static readonly Regex Period = new Regex(@"(?<!\d)((?:[01]?\d|2[0-3]):[0-5]\d)[~～至—–\-]((?:[01]?\d|2[0-3]):[0-5]\d|24:00)(?!\d)");
         private static readonly Regex Money = new Regex(@"^\d{1,2}(?:\.\d{1,5})?$");
         private static readonly Regex StationEnd = new Regex(@"(?:充电站|超充站|快充站|慢充站|极充站|充电中心|充电场站|补能站|充电桩\d*)(?:\(.+\))?$");
@@ -86,6 +86,17 @@ namespace NearCharge
             });
         }
 
+        internal static WechatStation OpenDidiStation(WechatFrame frame) {
+            if(frame.Platform!=Platforms.Didi ||
+                !frame.Lines.Any(l=>l.Top<frame.Height*.105 && Clean(l.Text)=="场站详情")) return null;
+            var title=frame.Lines.FirstOrDefault(l=>l.Top<frame.Height*.42 && StationEnd.IsMatch(Clean(l.Text)));
+            var distance=frame.Lines.Select(l=>Distance.Match(Clean(l.Text))).FirstOrDefault(m=>m.Success);
+            if(title==null || distance==null) return null;
+            double km=double.Parse(distance.Groups[1].Value,CultureInfo.InvariantCulture);
+            if(distance.Groups[2].Value=="m" || distance.Groups[2].Value=="米") km/=1000;
+            return new WechatStation { Name=title.Text, DistanceKm=km, Title=title };
+        }
+
         internal static WechatLine PriceLink(WechatFrame frame) {
             var candidates=frame.Lines.Where(l=>Y(l)>frame.Height*.14 && Y(l)<frame.Height*.88
                 && Regex.IsMatch(Clean(l.Text),@"^(?:价格详情|全部时段)[›>〉》]?$")).ToArray();
@@ -97,7 +108,7 @@ namespace NearCharge
             var service=list.OrderBy(Y).FirstOrDefault(l=>Clean(l.Text)=="服务费");
             if(service==null) return null;
             var energy=list.FirstOrDefault(l=>Clean(l.Text)=="电费" && Math.Abs(Y(l)-Y(service))<service.Height);
-            var total=list.FirstOrDefault(l=>Regex.IsMatch(Clean(l.Text),@"^(?:价格|合计|充电价|总价|会员价|非会员价|普通价|挂牌价)(?:\(元/(?:度|kWh)\))?$")
+            var total=list.FirstOrDefault(l=>Regex.IsMatch(Clean(l.Text),@"^(?:价格|合计|充电价|总价|会员价|非会员价|普通价|挂牌价|滴滴价)(?:\(元/(?:度|kWh)\))?$")
                 && Math.Abs(Y(l)-Y(service))<service.Height);
             if(energy==null || total==null || X(total)>=X(energy) || X(energy)>=X(service)) return null;
 
@@ -124,7 +135,7 @@ namespace NearCharge
                 if(!a.HasValue || !b.HasValue || !c.HasValue || Math.Abs(a.Value-b.Value-c.Value)>.00005m) continue;
                 string labelType=Clean(total.Text);
                 string kind=labelType.Contains("非会员")||labelType.Contains("普通")?"普通价":
-                    labelType.Contains("会员")?"会员价":
+                    labelType.Contains("会员")?"会员价":labelType=="滴滴价"||labelType.StartsWith("滴滴价(")?"滴滴价":
                     list.Any(l=>Clean(l.Text)=="挂牌价" && Math.Abs(Y(l)-Y(range))<frame.Width*.085)?"挂牌价":"页面价";
                 return new WechatTariff { Total=a.Value,Energy=b.Value,Service=c.Value,Period=interval.Value,PriceType=kind };
             }
