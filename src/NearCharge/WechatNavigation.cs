@@ -19,6 +19,39 @@ namespace NearCharge
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
+        internal static async Task<bool> TryExpandStateGridAsync(WechatFrame frame) {
+            if(frame.Platform!=Platforms.StateGrid || !WechatPrices.Nearby(frame)) return false;
+            var filter=frame.Lines.FirstOrDefault(l=>WechatPrices.Clean(l.Text)=="免费停车" && l.Top>frame.Height*.32);
+            if(filter==null || !frame.Lines.Any(l=>WechatPrices.Clean(l.Text)=="高速路站" && Math.Abs(l.Top-filter.Top)<filter.Height)) return false;
+            var handle=FindStateGridSheetHandle(frame,filter);
+            return handle.HasValue && await WechatWindow.TryDragUpAsync(frame,handle.Value.X,handle.Value.Y,(int)(frame.Height*.15));
+        }
+
+        private static Point? FindStateGridSheetHandle(WechatFrame frame,WechatLine filter) {
+            var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                if(frame.WindowHandle!=GetForegroundWindow()) return null;
+                var origin=new Point();
+                if(!ClientToScreen(frame.WindowHandle,ref origin)) return null;
+                double scale=filter.Height/14.0;
+                int left=frame.Width/2-(int)(24*scale), top=(int)(filter.Top-26*scale);
+                int width=(int)(48*scale), height=(int)(22*scale);
+                if(left<0 || top<0 || width<12 || height<10 || top+height>=frame.Height) return null;
+                using(var image=new Bitmap(width,height)) {
+                    using(var graphics=Graphics.FromImage(image)) graphics.CopyFromScreen(origin.X+left,origin.Y+top,0,0,image.Size);
+                    var ink=new bool[width,height];
+                    for(int x=0;x<width;x++) for(int y=0;y<height;y++) {
+                        var c=image.GetPixel(x,y);
+                        int max=Math.Max(c.R,Math.Max(c.G,c.B)), min=Math.Min(c.R,Math.Min(c.G,c.B));
+                        ink[x,y]=min>=155 && max<=224 && max-min<=15;
+                    }
+                    var shapes=Components(ink).Where(r=>r.Width>=18*scale && r.Width<=39*scale && r.Height>=2*scale &&
+                        r.Height<=12*scale && Math.Abs(r.Left+r.Width/2.0-width/2.0)<4*scale && r.Top>=1 && r.Bottom<height).ToArray();
+                    return shapes.Length==1?new Point(left+shapes[0].Left+shapes[0].Width/2,top+shapes[0].Top+shapes[0].Height/2):(Point?)null;
+                }
+            } finally { if(previous!=IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+        }
+
         private static List<Rectangle> Components(bool[,] pixels) {
             int width=pixels.GetLength(0),height=pixels.GetLength(1);
             var boxes=new List<Rectangle>();

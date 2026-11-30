@@ -117,6 +117,8 @@ namespace NearCharge
             if(platform==Platforms.Didi)
                 for(int up=0;up<2 && !closing && WechatWindow.TryScroll(frame,1200);up++)
                     frame=await ReadAfterNavigation(platform);
+            if(platform==Platforms.StateGrid && !closing && await WechatNavigation.TryExpandStateGridAsync(frame))
+                frame=await ReadAfterNavigation(platform);
             string city=platform==Platforms.Didi?null:WechatPrices.City(frame);
             for(int i=0;i<30 && supplier.Rows.Count<SupplierQuotes.Limit && !closing;i++) {
                 var candidate=await FindNextStation(frame,attempted);
@@ -128,10 +130,19 @@ namespace NearCharge
                 if(!WechatWindow.TryClickRecognized(frame,title.Left+title.Width*.46,title.Top+title.Height*.5)) break;
                 frame=await WaitForFrame(platform,next=>!WechatPrices.Nearby(next) && WechatPrices.HasStation(next,station));
                 if(WechatPrices.Nearby(frame)) continue;
-                if(!WechatPrices.HasStation(frame,station)) break;
+                if(!WechatPrices.HasStation(frame,station)) {
+                    if(!await WechatNavigation.TryBackAsync(frame,false)) break;
+                    frame=await WaitForFrame(platform,WechatPrices.Nearby);
+                    continue;
+                }
                 var tariff=WechatPrices.CurrentTariff(frame,DateTimeOffset.Now);
                 var link=WechatPrices.PriceLink(frame);
                 bool pricePage=false;
+                if(platform==Platforms.Teld && (link==null || link.Top>frame.Height*.65) && !closing &&
+                    WechatWindow.TryScroll(frame,-180,.64)) {
+                    frame=await ReadAfterNavigation(platform);
+                    link=WechatPrices.PriceLink(frame);
+                }
                 if(!closing && link!=null && platform!=Platforms.Didi &&
                     WechatWindow.TryClickRecognized(frame,link.Left+link.Width/2,link.Top+link.Height/2)) {
                     frame=await WaitForFrame(platform,IsPricePage);
@@ -166,6 +177,10 @@ namespace NearCharge
                 var stations=WechatPrices.Stations(frame);
                 var station=stations.FirstOrDefault(s=>!attempted.Contains(WechatPrices.Clean(s.Name)));
                 if(station!=null) return (frame,station);
+                if(frame.Platform==Platforms.StateGrid && await WechatNavigation.TryExpandStateGridAsync(frame)) {
+                    frame=await ReadAfterNavigation(frame.Platform);
+                    continue;
+                }
                 if(scroll==10 || !WechatWindow.TryScroll(frame,-240,.77)) break;
                 frame=await ReadAfterNavigation(frame.Platform);
             }

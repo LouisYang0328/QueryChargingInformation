@@ -271,5 +271,37 @@ namespace NearCharge
             } finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
         }
 
+        internal static async Task<bool> TryDragUpAsync(WechatFrame frame,int x,int y,int destinationY) {
+            if(frame==null || destinationY<=0 || destinationY>=y || y>=frame.Height || x<=0 || x>=frame.Width) return false;
+            var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            Point32 start, finish;
+            IntPtr child;
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(!IsCurrent(frame,area)) return false;
+                start=new Point32 { X=area.Left+x,Y=area.Top+y };
+                finish=new Point32 { X=area.Left+x,Y=area.Top+destinationY };
+                child=WindowFromPoint(start);
+                if(GetAncestor(child,2)!=frame.WindowHandle || !ScreenToClient(child,ref start) ||
+                    !ScreenToClient(child,ref finish)) return false;
+            } finally { if(previous!=IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+
+            var last=start;
+            if(!PostMessage(child,0x0201,new IntPtr(1),MousePosition(start))) return false;
+            try {
+                for(int step=1;step<=12;step++) {
+                    if(GetForegroundWindow()!=frame.WindowHandle || GetAncestor(child,2)!=frame.WindowHandle) return false;
+                    last.Y=start.Y+(finish.Y-start.Y)*step/12;
+                    if(!PostMessage(child,0x0200,new IntPtr(1),MousePosition(last))) return false;
+                    await Task.Delay(17);
+                }
+                return true;
+            } finally { PostMessage(child,0x0202,IntPtr.Zero,MousePosition(last)); }
+        }
+
+        private static IntPtr MousePosition(Point32 point) {
+            return new IntPtr((point.X&0xffff)|((point.Y&0xffff)<<16));
+        }
+
     }
 }
