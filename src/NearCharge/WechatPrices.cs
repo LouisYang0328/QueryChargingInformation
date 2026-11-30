@@ -36,7 +36,7 @@ namespace NearCharge
                     known[(name,(row.Fast??row.Slow).Total)]=row.Fast!=null;
                     continue;
                 }
-                if(!minimized || row.Fast!=null || row.Slow!=null || row.Unspecified==null ||
+                if(row.Fast!=null || row.Slow!=null || row.Unspecified==null ||
                     !known.TryGetValue((name,row.Unspecified.Total),out bool isFast)) continue;
                 if(isFast) row.Fast=row.Unspecified;
                 else row.Slow=row.Unspecified;
@@ -110,9 +110,18 @@ namespace NearCharge
         }
 
         internal static bool Nearby(WechatFrame frame) {
+            if(frame.Lines.Any(l=>l.Top<frame.Height*.105 && IsPageTitle(l.Text))) return false;
             bool nav=frame.Lines.Any(l=>l.Top<frame.Height*.19 &&
                 Regex.IsMatch(Clean(l.Text),@"^(?:附近|搜索充电站|搜索电站[/／]目的地)$"));
-            return nav && !frame.Lines.Any(l=>l.Top<frame.Height*.105 && IsPageTitle(l.Text));
+            if(nav) return true;
+            if(frame.Platform!=Platforms.StateGrid) return false;
+
+            // Scrolling the e充电 list can hide the search field above the sticky filters.
+            var filters=new HashSet<string>(frame.Lines.Where(l=>Y(l)<frame.Height*.24).Select(l=>Clean(l.Text)));
+            if(new[]{"免费停车","高速路站","优惠站","筛选"}.Count(filters.Contains)<2) return false;
+            return frame.Lines.Any(l=>Y(l)>frame.Height*.19 && Distance.IsMatch(Clean(l.Text))) &&
+                frame.Lines.Any(l=>Y(l)>frame.Height*.19 && l.Left<frame.Width*.55 &&
+                    Clean(l.Text)=="元/度起(含服务费)");
         }
 
         internal static bool IsPageTitle(string text) {

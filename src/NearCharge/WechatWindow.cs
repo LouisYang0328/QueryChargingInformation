@@ -238,6 +238,7 @@ namespace NearCharge
                 return lines.OrderBy(l=>l.Top).ThenBy(l=>l.Left).ToList();
             } catch(ElementNotAvailableException) { return null; }
             catch(InvalidOperationException) { return null; }
+            catch(ArgumentException) { return null; }
             catch(COMException) { return null; }
             finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
         }
@@ -265,14 +266,39 @@ namespace NearCharge
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>> BackgroundReads =
             new System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>>();
 
+        internal static IntPtr ForegroundStateGrid() {
+            var handle=GetForegroundWindow();
+            return handle!=IntPtr.Zero && !IsIconic(handle) && IsTarget(handle,Platforms.StateGrid) ? handle : IntPtr.Zero;
+        }
+
+        internal static WechatFrame ReadForegroundStateGrid(IntPtr handle) {
+            if(handle!=ForegroundStateGrid()) return null;
+            var frame=ReadBackgroundFrame(Platforms.StateGrid,handle);
+            return handle==ForegroundStateGrid() && !frame.IsMinimized && frame.PortBadges.Count>0 ? frame : null;
+        }
+
+        private static WechatFrame ReadBackgroundFrame(string platform,IntPtr handle) {
+            var frame=new WechatFrame { Platform=platform,WindowHandle=handle };
+            frame.Lines=ReadDocument(frame,true);
+            if(frame.Lines==null) throw new InvalidOperationException("当前后台页面未提供可读取的文字。");
+            if(frame.IsMinimized || !WechatPrices.Nearby(frame)) return frame;
+
+            ReadBackgroundBadges(frame);
+            if(platform==Platforms.StateGrid && frame.PortBadges.Count>0) {
+                // The image contains the type and the accessibility tree identifies
+                // the station. Confirm that they still describe the same layout.
+                var check=new WechatFrame { Platform=platform,WindowHandle=handle };
+                var lines=ReadDocument(check,true);
+                if(lines==null || check.IsMinimized || check.Width!=frame.Width || check.Height!=frame.Height ||
+                    !frame.Lines.Select(l=>(l.Text,l.Left,l.Top,l.Width,l.Height))
+                        .SequenceEqual(lines.Select(l=>(l.Text,l.Left,l.Top,l.Width,l.Height))))
+                    frame.PortBadges.Clear();
+            }
+            return frame;
+        }
+
         internal static async Task<WechatFrame> ReadBackgroundAsync(string platform) {
-            var job=BackgroundReads.GetOrAdd(platform,key=>Task.Run(()=>{
-                var frame=new WechatFrame { Platform=key,WindowHandle=Find(key) };
-                frame.Lines=ReadDocument(frame,true);
-                if(frame.Lines==null) throw new InvalidOperationException("当前后台页面未提供可读取的文字。");
-                if(!frame.IsMinimized && WechatPrices.Nearby(frame)) ReadBackgroundBadges(frame);
-                return frame;
-            }));
+            var job=BackgroundReads.GetOrAdd(platform,key=>Task.Run(()=>ReadBackgroundFrame(key,Find(key))));
             if(await Task.WhenAny(job,Task.Delay(8000))!=job)
                 throw new InvalidOperationException("后台读取超时，请稍后刷新。");
             try { return await job; }

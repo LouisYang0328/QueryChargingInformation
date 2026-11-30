@@ -107,6 +107,13 @@ static class WechatPriceChecks
         var row=MainWindow.BackgroundRows(national).Single();
         Check(row.PriceType=="列表起价" && row.Value==1.53m && row.SlowPorts=="慢充 4/5",
             "State Grid starting price and slow availability retain their exact meaning");
+        national.Lines.RemoveAt(0);
+        national.Lines.AddRange(new[]{L("免费停车",46,260,105),L("高速路站",322,260,106),L("筛选",687,255,57)});
+        Check(MainWindow.BackgroundRows(national).Single().SlowPorts=="慢充 4/5",
+            "State Grid list remains readable after the search field scrolls away");
+        national.Lines.Add(L("价格详情",286,62,205));
+        Check(!WechatPrices.Nearby(national),"the collapsed list behind an open price detail is ignored");
+        national.Lines.RemoveAt(national.Lines.Count-1);
         Check(row.ChargeTypeNote==null && new WechatComparisonRow { ChargeType="慢充" }.ChargeTypeNote=="慢充",
             "charger type is displayed once and retained when its availability is unknown");
         national.Lines.First(l=>l.Text=="闲4").Text="闲9";
@@ -126,6 +133,9 @@ static class WechatPriceChecks
         hint.Apply(window,true,new[]{updated});
         Check(updated.SlowPorts=="慢充 2/5" && updated.Unspecified==null,
             "minimized State Grid reads the current count and reuses only a confirmed type");
+        var offscreen=MainWindow.BackgroundRows(national).Single();
+        hint.Apply(window,false,new[]{offscreen});
+        Check(offscreen.SlowPorts=="慢充 2/5","previously observed types remain available for cards outside the viewport");
         var reopened=MainWindow.BackgroundRows(national).Single();
         hint.Apply(new IntPtr(2),true,new[]{reopened});
         Check(reopened.SlowPorts==null && reopened.OtherPorts=="桩型未标明 2/5",

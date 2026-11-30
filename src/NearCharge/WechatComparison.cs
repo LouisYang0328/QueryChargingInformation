@@ -104,6 +104,22 @@ namespace NearCharge
             new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid)
         };
         private readonly StateGridConnectorHints stateGridHints=new StateGridConnectorHints();
+        private bool capturingStateGridTypes;
+
+        private async void CaptureStateGridTypes(object sender,EventArgs e) {
+            if(closing || capturingStateGridTypes || !RefreshButton.IsEnabled) return;
+            var handle=WechatWindow.ForegroundStateGrid();
+            if(handle==IntPtr.Zero) return;
+            capturingStateGridTypes=true;
+            try {
+                var frame=await Task.Run(()=>WechatWindow.ReadForegroundStateGrid(handle));
+                if(frame!=null && !closing) stateGridHints.Apply(handle,false,BackgroundRows(frame));
+            } catch(InvalidOperationException) {
+                // WeChat may close or replace the list while it is being sampled.
+            } finally {
+                capturingStateGridTypes=false;
+            }
+        }
 
         private async Task RefreshSilentlyAsync() {
             RefreshButton.IsEnabled=DetailButton.IsEnabled=false;
