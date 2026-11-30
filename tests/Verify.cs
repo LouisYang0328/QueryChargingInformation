@@ -57,6 +57,17 @@ static class Verify
         var window=(MainWindow)app.MainWindow; window.UpdateLayout();
         var stations=(ListBox)window.FindName("Stations");
         Check(stations.Items.Count==0 && ((TextBlock)window.FindName("Status")).Text.Contains("未配置"),"default platform view has no fabricated prices");
+        var personal=new PersonalQuote { Platform="测试渠道",Station="示例快照站",PriceType="会员价",Observed=Catalog.Now,Total=.9123m };
+        using(var stream=File.Create(Path.Combine(root,"data","personal-quote.json")))
+            new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(PersonalQuote)).WriteObject(stream,personal);
+        string rendered="";
+        window.Dispatcher.BeginInvoke(new Action(delegate {
+            var dialog=window.OwnedWindows.Cast<Window>().Single();
+            rendered=string.Join(" ",((StackPanel)dialog.Content).Children.OfType<TextBlock>().Select(t=>t.Text));
+            dialog.Close();
+        }),DispatcherPriority.Background);
+        FindButton(window,"个人快照").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(rendered.Contains("示例快照站") && rendered.Contains("会员价") && rendered.Contains("0.9123") && stations.Items.Count==0,"personal quote displayed separately from platform prices");
         SetMode(window,0);
         Check(stations.Items.Count==7 && stations.SelectedIndex==0,"demo WPF query and selection");
         var visual=(FrameworkElement)window.Content;

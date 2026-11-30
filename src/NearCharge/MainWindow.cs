@@ -198,7 +198,7 @@ namespace NearCharge
             var panel=new StackPanel { Margin=new Thickness(20) };
             dialog.Content=panel;
             panel.Children.Add(Text("设置与隐私",22,true));
-            panel.Children.Add(Text("附近充电站  v0.2.0  ·  Windows x64 便携原型",13));
+            panel.Children.Add(Text("附近充电站  v0.2.1  ·  Windows x64 便携原型",13));
             panel.Children.Add(Text("数据模式",15,true));
             var modes=new ComboBox { ItemsSource=new[]{"模拟：三平台可用","模拟：云快充故障","模拟：全部中断（查看缓存）","平台数据：查询真实位置"},SelectedIndex=scenario,Margin=new Thickness(0,5,0,10) };
             panel.Children.Add(modes);

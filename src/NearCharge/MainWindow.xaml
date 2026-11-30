@@ -5,6 +5,7 @@
     <Border Background="#153B34" Padding="22,14">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Content="个人快照" Click="PersonalQuoteClick" Background="#214C42" BorderBrush="#678477" Foreground="White"/>
           <Button x:Name="Locate" Content="定位查三平台" Click="LocateClick" Background="#214C42" BorderBrush="#678477" Foreground="White"/>
           <Button x:Name="SettingsButton" Content="设置" Click="SettingsClick" Background="#214C42" BorderBrush="#678477" Foreground="White"/>
         </StackPanel>
