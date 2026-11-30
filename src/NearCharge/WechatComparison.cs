@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -25,59 +27,84 @@ namespace NearCharge
         public string ReadTime { get { return Observed.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss",CultureInfo.InvariantCulture); } }
     }
 
+    public sealed class SupplierQuotes : INotifyPropertyChanged
+    {
+        internal const int Limit=10;
+        private string status="等待刷新";
+        public string Platform { get; }
+        public ObservableCollection<WechatComparisonRow> Rows { get; } = new ObservableCollection<WechatComparisonRow>();
+        public string Status {
+            get { return status; }
+            internal set {
+                status=value;
+                PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(Status)));
+            }
+        }
+        public event PropertyChangedEventHandler PropertyChanged;
+        internal SupplierQuotes(string platform) { Platform=platform; }
+
+        internal void AddVerified(WechatComparisonRow row) {
+            if(Rows.Count>=Limit || row.Platform!=Platform ||
+                Rows.Any(old=>WechatPrices.Clean(old.Station)==WechatPrices.Clean(row.Station))) return;
+            int index=0;
+            while(index<Rows.Count && Rows[index].DistanceKm<=row.DistanceKm) index++;
+            Rows.Insert(index,row);
+        }
+    }
+
     public partial class MainWindow
     {
         private bool closing;
+        private readonly SupplierQuotes[] suppliers = {
+            new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid)
+        };
 
         private async Task RefreshWechatAsync() {
             RefreshButton.IsEnabled=false;
             RefreshButton.Content="正在读取…";
-            WechatGrid.ItemsSource=null;
-            WechatSources.Text="";
-            var rows=new List<WechatComparisonRow>();
-            var statuses=new List<string>();
+            foreach(var supplier in suppliers) {
+                supplier.Rows.Clear();
+                supplier.Status="等待查询";
+            }
             try {
-                foreach(var platform in new[]{Platforms.Didi,Platforms.Teld,Platforms.StateGrid}) {
+                foreach(var supplier in suppliers) {
                     if(closing) return;
-                    Status.Text="正在打开 "+platform+" 的站点价格详情…";
-                    int count=rows.Count;
+                    supplier.Status="正在核对站点价格详情…";
+                    Status.Text="正在查询 "+supplier.Platform+" · 可查看已经核对的分项报价";
                     try {
-                        statuses.Add(await ReadWechatPlatform(platform,rows));
+                        supplier.Status=await ReadWechatPlatform(supplier);
                     } catch(WechatWindowNotOpenException) {
-                        statuses.Add(platform+" · 请在微信打开附近站点页面");
+                        supplier.Status="请在微信打开附近站点页面";
                     } catch(InvalidOperationException e) {
-                        statuses.Add(platform+" · "+e.Message);
+                        supplier.Status=e.Message;
                     } catch(Exception) {
-                        statuses.Add(platform+" · 当前页面读取失败");
+                        supplier.Status="当前页面读取失败";
                     }
-                    if(rows.Count>count && !statuses.Last().Contains("已核对")) statuses[statuses.Count-1]+="（保留已核对报价）";
-                    WechatSources.Text=string.Join(Environment.NewLine,statuses);
-                    WechatGrid.ItemsSource=rows.OrderBy(r=>r.PriceType=="普通价"?0:1).ThenBy(r=>r.DistanceKm).ToList();
                 }
             } finally {
                 if(!closing) {
                     RefreshButton.IsEnabled=true;
                     RefreshButton.Content="刷新微信报价";
+                    var rows=suppliers.SelectMany(s=>s.Rows).ToList();
                     var cities=rows.Select(r=>r.City).Where(c=>!string.IsNullOrEmpty(c)).Distinct().ToList();
-                    Status.Text=rows.Select(r=>r.Platform).Distinct().Count()+"/3 个平台 · "+rows.Count+
+                    Status.Text=suppliers.Count(s=>s.Rows.Count>0)+"/3 个平台 · "+rows.Count+
                         " 条当前时段报价 · "+(cities.Count>1?"小程序显示了不同城市，请确认定位":"距离及适用价格以小程序为准");
                     Activate();
                 }
             }
         }
 
-        private async Task<string> ReadWechatPlatform(string platform,List<WechatComparisonRow> rows) {
+        private async Task<string> ReadWechatPlatform(SupplierQuotes supplier) {
+            string platform=supplier.Platform;
             var frame=await WechatWindow.ReadAsync(platform);
             var attempted=new HashSet<string>();
-            int added=0;
             var open=WechatPrices.OpenDidiStation(frame);
             if(open!=null && !closing) {
                 var detail=await ReadDidiTariff(frame);
                 frame=detail.Frame;
                 if(detail.Tariff!=null) {
-                    rows.Add(ToRow(platform,null,open,detail.Tariff));
-                    attempted.Add(open.Name);
-                    added++;
+                    supplier.AddVerified(ToRow(platform,null,open,detail.Tariff));
+                    attempted.Add(WechatPrices.Clean(open.Name));
                 }
             }
             for(int back=0;back<2 && !closing && !WechatPrices.Nearby(frame);back++) {
@@ -85,20 +112,18 @@ namespace NearCharge
                 if(!await WechatNavigation.TryBackAsync(frame,stationDetail)) break;
                 frame=await ReadAfterNavigation(platform);
             }
-            if(closing) return platform+" · 已取消";
-            if(!WechatPrices.Nearby(frame)) return platform+" · "+(added>0?"已核对当前站点，浏览更多请返回附近列表":"请返回附近站点列表");
+            if(closing) return "已取消";
+            if(!WechatPrices.Nearby(frame)) return supplier.Rows.Count>0?"已核对当前站点，请返回附近列表查看更多":"请返回附近站点列表";
             if(platform==Platforms.Didi)
                 for(int up=0;up<2 && !closing && WechatWindow.TryScroll(frame,1200);up++)
                     frame=await ReadAfterNavigation(platform);
             string city=platform==Platforms.Didi?null:WechatPrices.City(frame);
-            for(int i=0;i<4 && added<3 && !closing;i++) {
-                var station=WechatPrices.Stations(frame).FirstOrDefault(s=>!attempted.Contains(s.Name));
-                if(station==null && WechatWindow.TryScroll(frame,-240)) {
-                    frame=await ReadAfterNavigation(platform);
-                    station=WechatPrices.Stations(frame).FirstOrDefault(s=>!attempted.Contains(s.Name));
-                }
+            for(int i=0;i<30 && supplier.Rows.Count<SupplierQuotes.Limit && !closing;i++) {
+                var candidate=await FindNextStation(frame,attempted);
+                frame=candidate.Frame;
+                var station=candidate.Station;
                 if(station==null) break;
-                attempted.Add(station.Name);
+                attempted.Add(WechatPrices.Clean(station.Name));
                 var title=station.Title;
                 if(!WechatWindow.TryClickRecognized(frame,title.Left+title.Width*.46,title.Top+title.Height*.5)) break;
                 frame=await WaitForFrame(platform,next=>!WechatPrices.Nearby(next) && WechatPrices.HasStation(next,station));
@@ -120,8 +145,7 @@ namespace NearCharge
                     tariff=detail.Tariff;
                 }
                 if(tariff!=null) {
-                    rows.Add(ToRow(platform,city,station,tariff));
-                    added++;
+                    supplier.AddVerified(ToRow(platform,city,station,tariff));
                 }
                 if(pricePage && !closing) {
                     if(!await WechatNavigation.TryBackAsync(frame,false)) break;
@@ -132,8 +156,20 @@ namespace NearCharge
                 if(!WechatPrices.Nearby(frame)) frame=await WaitForFrame(platform,WechatPrices.Nearby);
                 if(!WechatPrices.Nearby(frame)) break;
             }
-            return platform+(string.IsNullOrEmpty(city)?"":"（"+city+"）")+" · "+
-                (added>0?"已核对 "+added+" 站的当前电费和服务费":"未核对到完整分项，请检查附近列表或价格详情");
+            if(supplier.Rows.Count==SupplierQuotes.Limit) return "已核对 10 站";
+            return supplier.Rows.Count==0?"未核对到完整分项，请检查附近列表或价格详情":
+                "本次核对 "+supplier.Rows.Count+" 站，可展示的完整报价不足 10 条";
+        }
+
+        private async Task<(WechatFrame Frame,WechatStation Station)> FindNextStation(WechatFrame frame,HashSet<string> attempted) {
+            for(int scroll=0;scroll<=10 && !closing && WechatPrices.Nearby(frame);scroll++) {
+                var stations=WechatPrices.Stations(frame);
+                var station=stations.FirstOrDefault(s=>!attempted.Contains(WechatPrices.Clean(s.Name)));
+                if(station!=null) return (frame,station);
+                if(scroll==10 || !WechatWindow.TryScroll(frame,-240,.77)) break;
+                frame=await ReadAfterNavigation(frame.Platform);
+            }
+            return (frame,null);
         }
 
         private static WechatComparisonRow ToRow(string platform,string city,WechatStation station,WechatTariff tariff) {

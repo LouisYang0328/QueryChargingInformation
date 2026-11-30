@@ -13,6 +13,7 @@ namespace NearCharge
     {
         public MainWindow() {
             InitializeComponent();
+            SupplierBoard.ItemsSource=suppliers;
             var work=SystemParameters.WorkArea;
             Width=System.Math.Min(Width,work.Width);
             Height=System.Math.Min(Height,work.Height);

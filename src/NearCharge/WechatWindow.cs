@@ -258,13 +258,13 @@ namespace NearCharge
             } finally { if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
         }
 
-        public static bool TryScroll(WechatFrame frame,int wheelDelta) {
-            if(frame==null || wheelDelta==0 || Math.Abs((long)wheelDelta)>1200) return false;
+        public static bool TryScroll(WechatFrame frame,int wheelDelta,double heightFraction=.5) {
+            if(frame==null || wheelDelta==0 || Math.Abs((long)wheelDelta)>1200 || !(heightFraction>.05 && heightFraction<.95)) return false;
             var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
             try {
                 var area=Bounds(frame.WindowHandle);
                 if(!IsCurrent(frame,area)) return false;
-                var point=new Point32 { X=area.Left+area.Width/2, Y=area.Top+area.Height/2 };
+                var point=new Point32 { X=area.Left+area.Width/2, Y=area.Top+(int)(area.Height*heightFraction) };
                 IntPtr child=WindowFromPoint(point);
                 if(GetAncestor(child,2)!=frame.WindowHandle || child==IntPtr.Zero) return false;
                 return PostMessage(child,0x020A,new IntPtr(wheelDelta<<16),new IntPtr((point.X&0xffff)|((point.Y&0xffff)<<16)));
