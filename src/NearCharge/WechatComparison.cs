@@ -178,8 +178,9 @@ namespace NearCharge
                 frame=await WaitForFrame(platform,next=>!WechatPrices.Nearby(next) && WechatPrices.HasStation(next,station));
                 if(WechatPrices.Nearby(frame)) { unavailable++; continue; }
                 if(!WechatPrices.HasStation(frame,station)) {
-                    if(!IsStationShell(frame) && !IsPricePage(frame)) throw new UnexpectedPageException();
-                    if(!await WechatNavigation.TryBackAsync(frame,false)) { stopReason="未能确认站点详情"; break; }
+                    bool knownStation=IsStationShell(frame);
+                    if(!knownStation && !IsPricePage(frame)) throw new UnexpectedPageException();
+                    if(!await WechatNavigation.TryBackAsync(frame,knownStation)) { stopReason="未能确认站点详情"; break; }
                     unavailable++;
                     frame=await WaitForFrame(platform,WechatPrices.Nearby);
                     continue;

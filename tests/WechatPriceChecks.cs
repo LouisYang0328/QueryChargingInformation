@@ -65,7 +65,7 @@ static class WechatPriceChecks
             L("61.1km",660,315,100)),otherCity);
         Check(otherCity.City=="杭州" && otherCity.DistanceKm==61.1,
             "TELD station details override misleading recommendation distance");
-        Check(WechatPrices.HasStationControls(Frame(Platforms.Teld,L("价格信息",60,900,110),L("终端",200,850,60),
-            L("电站",350,850,60),L("周边",500,850,60))),"TELD station tabs remain identifiable without the scan control");
+        Check(WechatPrices.HasStationControls(Frame(Platforms.Teld,L("价格信息(元/度)",60,900,160),L("终端",200,850,60),
+            L("周边",500,850,60))),"TELD station tabs remain identifiable without the scan control");
     }
 }
