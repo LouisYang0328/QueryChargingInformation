@@ -19,6 +19,37 @@ namespace NearCharge
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
+        internal static string SelectedConnector(WechatFrame frame) {
+            if(frame.Platform!=Platforms.StateGrid || frame.WindowHandle!=GetForegroundWindow()) return null;
+            var tabs=frame.Lines.Where(l=>l.Top>frame.Height*.085 && l.Top<frame.Height*.19 &&
+                (WechatPrices.Clean(l.Text)=="快充桩" || WechatPrices.Clean(l.Text)=="慢充桩")).ToArray();
+            if(tabs.Length==0) return null;
+            var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var origin=new Point();
+                if(!ClientToScreen(frame.WindowHandle,ref origin)) return null;
+                var active=new List<string>();
+                foreach(var tab in tabs) {
+                    int left=(int)tab.Left, top=(int)(tab.Top+tab.Height), width=(int)tab.Width, height=(int)(tab.Height*.9);
+                    if(left<0 || top<0 || width<4 || height<4 || left+width>frame.Width || top+height>frame.Height) continue;
+                    using(var bitmap=new Bitmap(width,height)) {
+                        using(var graphics=Graphics.FromImage(bitmap)) graphics.CopyFromScreen(origin.X+left,origin.Y+top,0,0,bitmap.Size);
+                        for(int y=0;y<height;y++) {
+                            int green=0;
+                            for(int x=0;x<width;x++) {
+                                var c=bitmap.GetPixel(x,y);
+                                if(c.G>110 && c.G-c.R>27 && c.G-c.B>9) green++;
+                            }
+                            if(green<width*.43) continue;
+                            active.Add(WechatPrices.Clean(tab.Text).StartsWith("快")?"快充":"慢充");
+                            break;
+                        }
+                    }
+                }
+                return active.Distinct().Count()==1?active[0]:null;
+            } finally { if(previous!=IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+        }
+
         internal static async Task<bool> TryExpandStateGridAsync(WechatFrame frame) {
             if(frame.Platform!=Platforms.StateGrid || !WechatPrices.Nearby(frame)) return false;
             var filter=frame.Lines.FirstOrDefault(l=>WechatPrices.Clean(l.Text)=="免费停车" && l.Top>frame.Height*.32);

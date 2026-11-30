@@ -16,9 +16,11 @@ static class Verify
             var main=(MainWindow)app.MainWindow;
             var board=(ItemsControl)main.FindName("SupplierBoard");
             var refresh=(Button)main.FindName("RefreshButton");
+            var pause=(Button)main.FindName("PauseButton");
             var groups=board.Items.Cast<SupplierQuotes>().ToArray();
             if(groups.Length!=3 || groups.Select(group=>group.Platform).Distinct().Count()!=3 ||
-                groups.Any(group=>group.Rows.Count!=0) || (string)refresh.Content!="刷新微信报价")
+                groups.Any(group=>group.Rows.Count!=0) || (string)refresh.Content!="刷新微信报价" ||
+                pause.IsEnabled || (string)pause.Content!="暂停读取")
                 throw new InvalidOperationException("Unexpected quote window state.");
             var supplier=groups[0];
             supplier.AddVerified(new WechatComparisonRow { Platform=groups[1].Platform, Station="其他供应商" });

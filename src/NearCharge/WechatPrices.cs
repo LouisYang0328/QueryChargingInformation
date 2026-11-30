@@ -9,7 +9,7 @@ namespace NearCharge
 {
     internal sealed class WechatStation
     {
-        internal string Name;
+        internal string Name, Connector;
         internal double DistanceKm;
         internal WechatLine Title;
     }
@@ -17,7 +17,7 @@ namespace NearCharge
     internal sealed class WechatTariff
     {
         internal decimal Total, Energy, Service;
-        internal string PriceType, Period;
+        internal string PriceType, Period, Connector;
     }
 
     internal static class WechatPrices
@@ -31,6 +31,40 @@ namespace NearCharge
 
         internal static string Clean(string value) {
             return Regex.Replace((value??"").Normalize(NormalizationForm.FormKC),@"\s+","");
+        }
+
+        private static readonly Regex ConnectorCount = new Regex(@"^(快充|慢充|快充桩|慢充桩)(?:终端|充电桩)?[（(]?(\d{1,4})(?:[）)])?$");
+        internal static bool IsConnectorCount(string value) {
+            return ConnectorCount.IsMatch(Clean(value));
+        }
+
+        internal static bool IsPromotion(WechatFrame frame) {
+            if(frame.Lines.Any(l=>l.Top<frame.Height*.105 &&
+                Regex.IsMatch(Clean(l.Text),@"^(?:滴滴充电有礼|充电有礼|充电券包|领券中心|特省钱|优惠活动|广告详情)$"))) return true;
+            bool action=frame.Lines.Any(l=>Regex.IsMatch(Clean(l.Text),@"^(?:立即购买|立即抢|进入小游戏|立即领取|查看广告详情)$"));
+            return action && !Nearby(frame) && !frame.Lines.Any(l=>Clean(l.Text)=="扫码充电" || Clean(l.Text)=="充电时段");
+        }
+
+        internal static string ConnectorForStation(WechatFrame frame) {
+            var counts=frame.ConnectorLabels.Select(l=>ConnectorCount.Match(Clean(l))).Where(m=>m.Success).ToArray();
+            bool fast=counts.Any(m=>m.Groups[1].Value.StartsWith("快") && int.Parse(m.Groups[2].Value)>0);
+            bool slow=counts.Any(m=>m.Groups[1].Value.StartsWith("慢") && int.Parse(m.Groups[2].Value)>0);
+            if(fast || slow) return ConnectorLabel(fast,slow);
+            return Connectors(frame.Lines.Where(l=>l.Top>frame.Height*.11 && l.Top<frame.Height*.72));
+        }
+
+        private static string Connectors(IEnumerable<WechatLine> lines) {
+            bool fast=false,slow=false;
+            foreach(var line in lines) {
+                string label=Clean(line.Text);
+                fast|=Regex.IsMatch(label,@"^(?:快|快充|直流|超充|快充桩|直流充电桩)(?:空闲|闲)?(?:[0-9/].*)?$");
+                slow|=Regex.IsMatch(label,@"^(?:慢|慢充|交流|慢充桩|交流充电桩)(?:空闲|闲)?(?:[0-9/].*)?$");
+            }
+            return ConnectorLabel(fast,slow);
+        }
+
+        private static string ConnectorLabel(bool fast,bool slow) {
+            return fast && slow ? "快慢充均有" : fast ? "快充" : slow ? "慢充" : null;
         }
 
         internal static bool Nearby(WechatFrame frame) {
@@ -77,7 +111,9 @@ namespace NearCharge
                             && Regex.IsMatch(Clean(l.Text),@"充电|超充|快充|新能源|广场"))))
                     .OrderBy(l=>Math.Abs(Y(distance)-Y(l))).FirstOrDefault();
                 if(title==null || Clean(title.Text).Length<4 || found.Any(s=>s.Name==title.Text)) continue;
-                found.Add(new WechatStation { Name=title.Text,DistanceKm=km,Title=title });
+                var connector=Connectors(frame.Lines.Where(l=>Y(l)>=Y(title) && Y(l)<Y(title)+frame.Width*.27 &&
+                    l.Left>frame.Width*.66));
+                found.Add(new WechatStation { Name=title.Text,DistanceKm=km,Title=title,Connector=connector });
             }
             return found.OrderBy(s=>s.DistanceKm).ToList();
         }
@@ -99,7 +135,7 @@ namespace NearCharge
             if(title==null || distance==null) return null;
             double km=double.Parse(distance.Groups[1].Value,CultureInfo.InvariantCulture);
             if(distance.Groups[2].Value=="m" || distance.Groups[2].Value=="米") km/=1000;
-            return new WechatStation { Name=title.Text, DistanceKm=km, Title=title };
+            return new WechatStation { Name=title.Text, DistanceKm=km, Title=title, Connector=ConnectorForStation(frame) };
         }
 
         internal static WechatLine PriceLink(WechatFrame frame) {
@@ -118,10 +154,11 @@ namespace NearCharge
             if(energy==null || total==null || X(total)>=X(energy) || X(energy)>=X(service)) return null;
 
             var china=now.ToOffset(TimeSpan.FromHours(8));
-            var ranges=list.Where(l=>Y(l)>Y(service) && X(l)<X(total) && Period.IsMatch(Clean(l.Text))).OrderBy(Y).ToArray();
+            var ranges=list.Where(l=>Y(l)>Y(service) && X(l)<X(total) && (Period.IsMatch(Clean(l.Text)) || IsAllDay(l.Text))).OrderBy(Y).ToArray();
             foreach(var range in ranges) {
                 var interval=Period.Match(Clean(range.Text));
-                if(!ContainsTime(interval,china.TimeOfDay)) continue;
+                bool allDay=IsAllDay(range.Text);
+                if(!allDay && (!interval.Success || !ContainsTime(interval,china.TimeOfDay))) continue;
                 // A current marker may be a separate accessibility element above
                 // its row or share the fixed footer's exact time range.
                 double previous=ranges.Where(l=>Y(l)<Y(range)).Select(Y).DefaultIfEmpty(Y(service)).Max();
@@ -129,11 +166,15 @@ namespace NearCharge
                     string label=Clean(l.Text);
                     if(!label.Contains("当前时段") && label!="当前") return false;
                     var period=Period.Match(label);
-                    if(period.Success) return Minutes(period.Groups[1].Value)==Minutes(interval.Groups[1].Value)
+                    if(period.Success) return interval.Success && Minutes(period.Groups[1].Value)==Minutes(interval.Groups[1].Value)
                         && Minutes(period.Groups[2].Value)==Minutes(interval.Groups[2].Value);
                     return Y(l)>previous && Y(l)<=Y(range)+range.Height*.7 && Y(l)>Y(range)-frame.Width*.09;
                 });
-                if(!marker && !Clean(range.Text).Contains("当前")) continue;
+                // A complete row with an unambiguous time window is also usable if the
+                // current-period badge is clipped or absent. A conflicting visible
+                // badge still wins over local time.
+                var marked=list.Select(l=>Clean(l.Text)).Where(t=>t.Contains("当前时段")).Select(t=>Period.Match(t)).Where(m=>m.Success).ToArray();
+                if(!allDay && !marker && marked.Length>0) continue;
                 decimal? a=ReadAmount(list,range,total,frame.Width);
                 decimal? b=ReadAmount(list,range,energy,frame.Width);
                 decimal? c=ReadAmount(list,range,service,frame.Width);
@@ -142,9 +183,14 @@ namespace NearCharge
                 string kind=labelType.Contains("非会员")||labelType.Contains("普通")?"普通价":
                     labelType.Contains("会员")?"会员价":labelType=="滴滴价"||labelType.StartsWith("滴滴价(")?"滴滴价":
                     list.Any(l=>Clean(l.Text)=="挂牌价" && Math.Abs(Y(l)-Y(range))<frame.Width*.085)?"挂牌价":"页面价";
-                return new WechatTariff { Total=a.Value,Energy=b.Value,Service=c.Value,Period=interval.Value,PriceType=kind };
+                return new WechatTariff { Total=a.Value,Energy=b.Value,Service=c.Value,Period=allDay?"全天":interval.Value,PriceType=kind };
             }
             return null;
+        }
+
+        private static bool IsAllDay(string text) {
+            string label=Clean(text);
+            return label=="全天" || label=="全天统一价" || label=="全天统一";
         }
 
         private static decimal? ReadAmount(IEnumerable<WechatLine> cells,WechatLine range,WechatLine heading,int width) {

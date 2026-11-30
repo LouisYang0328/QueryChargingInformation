@@ -19,7 +19,7 @@ namespace NearCharge
             Height=System.Math.Min(Height,work.Height);
             MinWidth=System.Math.Min(MinWidth,work.Width);
             MinHeight=System.Math.Min(MinHeight,work.Height);
-            Closed+=(s,e)=>closing=true;
+            Closed+=(s,e)=>{ closing=true; ResumeRead(); };
         }
 
         private async void RefreshClick(object sender,RoutedEventArgs e) {

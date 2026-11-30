@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace NearCharge
 {
@@ -13,6 +14,7 @@ namespace NearCharge
         public string Platform { get; internal set; }
         public string Station { get; internal set; }
         public string City { get; internal set; }
+        public string ChargeType { get; internal set; }
         public decimal Value { get; internal set; }
         public decimal EnergyValue { get; internal set; }
         public decimal ServiceValue { get; internal set; }
@@ -55,12 +57,42 @@ namespace NearCharge
     public partial class MainWindow
     {
         private bool closing;
+        private TaskCompletionSource<bool> paused;
+        private sealed class PromoPageException : InvalidOperationException { }
+        private sealed class UnexpectedPageException : InvalidOperationException { }
+        private const int MaxStationAttempts=45;
+
+        private void PauseClick(object sender,RoutedEventArgs e) {
+            if(paused!=null) {
+                ResumeRead();
+                Status.Text="继续读取…";
+                return;
+            }
+            paused=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            PauseButton.Content="继续读取";
+            Status.Text="已暂停 · 保留本轮已核对报价";
+        }
+
+        private void ResumeRead() {
+            var gate=paused;
+            paused=null;
+            PauseButton.Content="暂停读取";
+            gate?.TrySetResult(true);
+        }
+
+        private async Task WaitUntilReading() {
+            while(paused!=null) await paused.Task;
+            if(closing) throw new OperationCanceledException();
+        }
+
         private readonly SupplierQuotes[] suppliers = {
             new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid)
         };
 
         private async Task RefreshWechatAsync() {
             RefreshButton.IsEnabled=false;
+            PauseButton.IsEnabled=true;
+            string interruption=null;
             RefreshButton.Content="正在读取…";
             foreach(var supplier in suppliers) {
                 supplier.Rows.Clear();
@@ -73,7 +105,13 @@ namespace NearCharge
                     Status.Text="正在查询 "+supplier.Platform+" · 可查看已经核对的分项报价";
                     try {
                         supplier.Status=await ReadWechatPlatform(supplier);
-                    } catch(WechatWindowNotOpenException) {
+                    } catch(InvalidOperationException e) when(e is PromoPageException || e is UnexpectedPageException) {
+                        interruption=e is PromoPageException?"进入广告页":"进入无法确认的页面";
+                        supplier.Status=interruption+"，本轮已停止。返回附近列表后可重新刷新。";
+                        foreach(var remaining in suppliers.SkipWhile(s=>s!=supplier).Skip(1)) remaining.Status="本轮未读取";
+                        break;
+                    } catch(OperationCanceledException) when(closing) { return; }
+                    catch(WechatWindowNotOpenException) {
                         supplier.Status="请在微信打开附近站点页面";
                     } catch(InvalidOperationException e) {
                         supplier.Status=e.Message;
@@ -83,11 +121,13 @@ namespace NearCharge
                 }
             } finally {
                 if(!closing) {
+                    PauseButton.IsEnabled=false;
+                    ResumeRead();
                     RefreshButton.IsEnabled=true;
                     RefreshButton.Content="刷新微信报价";
                     var rows=suppliers.SelectMany(s=>s.Rows).ToList();
                     var cities=rows.Select(r=>r.City).Where(c=>!string.IsNullOrEmpty(c)).Distinct().ToList();
-                    Status.Text=suppliers.Count(s=>s.Rows.Count>0)+"/3 个平台 · "+rows.Count+
+                    Status.Text=(interruption==null?"":interruption+" · 本轮已中止 · ")+suppliers.Count(s=>s.Rows.Count>0)+"/3 个平台 · "+rows.Count+
                         " 条当前时段报价 · "+(cities.Count>1?"小程序显示了不同城市，请确认定位":"距离及适用价格以小程序为准");
                     Activate();
                 }
@@ -96,7 +136,7 @@ namespace NearCharge
 
         private async Task<string> ReadWechatPlatform(SupplierQuotes supplier) {
             string platform=supplier.Platform;
-            var frame=await WechatWindow.ReadAsync(platform);
+            var frame=await ReadSafePage(platform);
             var attempted=new HashSet<string>();
             var open=WechatPrices.OpenDidiStation(frame);
             if(open!=null && !closing) {
@@ -114,82 +154,133 @@ namespace NearCharge
             }
             if(closing) return "已取消";
             if(!WechatPrices.Nearby(frame)) return supplier.Rows.Count>0?"已核对当前站点，请返回附近列表查看更多":"请返回附近站点列表";
-            if(platform==Platforms.Didi)
-                for(int up=0;up<2 && !closing && WechatWindow.TryScroll(frame,1200);up++)
-                    frame=await ReadAfterNavigation(platform);
+            for(int up=0;up<3 && !closing && WechatPrices.Nearby(frame) && WechatWindow.TryScroll(frame,1200,.69);up++)
+                frame=await ReadAfterNavigation(platform);
             if(platform==Platforms.StateGrid && !closing && await WechatNavigation.TryExpandStateGridAsync(frame))
                 frame=await ReadAfterNavigation(platform);
             string city=platform==Platforms.Didi?null:WechatPrices.City(frame);
-            for(int i=0;i<30 && supplier.Rows.Count<SupplierQuotes.Limit && !closing;i++) {
+            int inspected=0, unavailable=0;
+            string stopReason="没有更多可识别站点";
+            for(int i=0;i<MaxStationAttempts && supplier.Rows.Count<SupplierQuotes.Limit && !closing;i++) {
                 var candidate=await FindNextStation(frame,attempted);
                 frame=candidate.Frame;
                 var station=candidate.Station;
                 if(station==null) break;
                 attempted.Add(WechatPrices.Clean(station.Name));
                 var title=station.Title;
-                if(!WechatWindow.TryClickRecognized(frame,title.Left+title.Width*.46,title.Top+title.Height*.5)) break;
+                if(!WechatWindow.TryClickRecognized(frame,title.Left+title.Width*.46,title.Top+title.Height*.5)) {
+                    frame=await ReadSafePage(platform);
+                    unavailable++;
+                    continue;
+                }
+                inspected++;
                 frame=await WaitForFrame(platform,next=>!WechatPrices.Nearby(next) && WechatPrices.HasStation(next,station));
-                if(WechatPrices.Nearby(frame)) continue;
+                if(WechatPrices.Nearby(frame)) { unavailable++; continue; }
                 if(!WechatPrices.HasStation(frame,station)) {
-                    if(!await WechatNavigation.TryBackAsync(frame,false)) break;
+                    if(!IsStationShell(frame) && !IsPricePage(frame)) throw new UnexpectedPageException();
+                    if(!await WechatNavigation.TryBackAsync(frame,false)) { stopReason="未能确认站点详情"; break; }
+                    unavailable++;
                     frame=await WaitForFrame(platform,WechatPrices.Nearby);
                     continue;
                 }
-                var tariff=WechatPrices.CurrentTariff(frame,DateTimeOffset.Now);
-                var link=WechatPrices.PriceLink(frame);
-                bool pricePage=false;
-                if(platform==Platforms.Teld && (link==null || link.Top>frame.Height*.65) && !closing &&
-                    WechatWindow.TryScroll(frame,-180,.64)) {
-                    frame=await ReadAfterNavigation(platform);
-                    link=WechatPrices.PriceLink(frame);
+                station.Connector=WechatPrices.ConnectorForStation(frame)??station.Connector;
+                if(station.Connector==null) {
+                    station.Connector=await WechatWindow.ReadConnectorBadgeAsync(frame);
+                    if(paused!=null) frame=await WaitForFrame(platform,next=>WechatPrices.HasStation(next,station));
                 }
-                if(!closing && link!=null && platform!=Platforms.Didi &&
-                    WechatWindow.TryClickRecognized(frame,link.Left+link.Width/2,link.Top+link.Height/2)) {
-                    frame=await WaitForFrame(platform,IsPricePage);
-                    pricePage=IsPricePage(frame);
-                    if(pricePage || WechatPrices.HasStation(frame,station))
-                        tariff=WechatPrices.CurrentTariff(frame,DateTimeOffset.Now)??tariff;
-                }
-                if(!pricePage && tariff==null && platform==Platforms.Didi) {
-                    var detail=await ReadDidiTariff(frame);
-                    frame=detail.Frame;
-                    tariff=detail.Tariff;
-                }
+                var detail=await ReadStationTariff(frame,station);
+                frame=detail.Frame;
+                var tariff=detail.Tariff;
+                bool pricePage=IsPricePage(frame);
                 if(tariff!=null) {
                     supplier.AddVerified(ToRow(platform,city,station,tariff));
-                }
-                if(pricePage && !closing) {
-                    if(!await WechatNavigation.TryBackAsync(frame,false)) break;
-                    frame=await ReadAfterNavigation(platform);
-                }
-                if(closing || !await WechatNavigation.TryBackAsync(frame,true)) break;
-                frame=await ReadAfterNavigation(platform);
-                if(!WechatPrices.Nearby(frame)) frame=await WaitForFrame(platform,WechatPrices.Nearby);
-                if(!WechatPrices.Nearby(frame)) break;
+                } else { unavailable++; }
+                frame=await ReturnToNearby(frame,station,pricePage);
+                if(!WechatPrices.Nearby(frame)) { stopReason="未能回到附近列表"; break; }
             }
             if(supplier.Rows.Count==SupplierQuotes.Limit) return "已核对 10 站";
-            return supplier.Rows.Count==0?"未核对到完整分项，请检查附近列表或价格详情":
-                "本次核对 "+supplier.Rows.Count+" 站，可展示的完整报价不足 10 条";
+            return "尝试 "+inspected+" 站，"+unavailable+" 站未取得分项 · "+stopReason;
         }
 
         private async Task<(WechatFrame Frame,WechatStation Station)> FindNextStation(WechatFrame frame,HashSet<string> attempted) {
-            for(int scroll=0;scroll<=10 && !closing && WechatPrices.Nearby(frame);scroll++) {
+            string previous=null;
+            int unchanged=0;
+            for(int scroll=0;scroll<=24 && !closing && WechatPrices.Nearby(frame);scroll++) {
                 var stations=WechatPrices.Stations(frame);
                 var station=stations.FirstOrDefault(s=>!attempted.Contains(WechatPrices.Clean(s.Name)));
                 if(station!=null) return (frame,station);
+                string view=string.Join("|",stations.Select(s=>WechatPrices.Clean(s.Name)+":"+Math.Round(s.Title.Top/12)));
+                unchanged=view==previous?unchanged+1:0;
+                previous=view;
                 if(frame.Platform==Platforms.StateGrid && await WechatNavigation.TryExpandStateGridAsync(frame)) {
                     frame=await ReadAfterNavigation(frame.Platform);
-                    continue;
+                    if(unchanged<3) continue;
                 }
-                if(scroll==10 || !WechatWindow.TryScroll(frame,-240,.77)) break;
+                // A small step keeps at least one tile visible between pages.
+                if(scroll==24 || unchanged>=4 || !WechatWindow.TryScroll(frame,unchanged>=2?-360:-120,
+                    frame.Platform==Platforms.StateGrid?.73:.67)) break;
                 frame=await ReadAfterNavigation(frame.Platform);
             }
             return (frame,null);
         }
 
+        private async Task<(WechatFrame Frame,WechatTariff Tariff)> ReadStationTariff(WechatFrame frame,WechatStation station) {
+            if(frame.Platform==Platforms.Didi) return await ReadDidiTariff(frame);
+            var tariff=WechatPrices.CurrentTariff(frame,DateTimeOffset.Now);
+            for(int attempt=0;attempt<4 && !closing;attempt++) {
+                var link=WechatPrices.PriceLink(frame);
+                bool canOpen=link!=null && (frame.Platform!=Platforms.Teld || link.Top<frame.Height*.64 || attempt>=2);
+                if(canOpen && WechatWindow.TryClickRecognized(frame,link.Left+link.Width*.45,link.Top+link.Height/2)) {
+                    frame=await WaitForFrame(frame.Platform,IsPricePage);
+                    if(IsPricePage(frame)) {
+                        for(int scroll=0;scroll<4 && !closing;scroll++) {
+                            var full=WechatPrices.CurrentTariff(frame,DateTimeOffset.Now);
+                            if(full!=null) {
+                                full.Connector=WechatNavigation.SelectedConnector(frame)??station.Connector;
+                                return (frame,full);
+                            }
+                            if(!WechatWindow.TryScroll(frame,-120,.65)) break;
+                            frame=await ReadAfterNavigation(frame.Platform);
+                            if(!IsPricePage(frame)) break;
+                        }
+                        return (frame,tariff);
+                    }
+                    if(!WechatPrices.HasStation(frame,station) && !IsStationShell(frame)) throw new UnexpectedPageException();
+                }
+                if(!WechatWindow.TryScroll(frame,-120,.67)) break;
+                frame=await ReadAfterNavigation(frame.Platform);
+                tariff=WechatPrices.CurrentTariff(frame,DateTimeOffset.Now)??tariff;
+            }
+            return (frame,tariff);
+        }
+
+        private static bool IsStationShell(WechatFrame frame) {
+            return !WechatPrices.Nearby(frame) && frame.Lines.Any(l=>WechatPrices.Clean(l.Text)=="扫码充电");
+        }
+
+        private async Task<WechatFrame> ReturnToNearby(WechatFrame frame,WechatStation station,bool wasPricePage) {
+            bool pricePage=wasPricePage;
+            for(int back=0;back<4 && !closing && !WechatPrices.Nearby(frame);back++) {
+                bool verifiedStation=!pricePage && (WechatPrices.HasStation(frame,station) || IsStationShell(frame));
+                if(!pricePage && !verifiedStation) break;
+                if(await WechatNavigation.TryBackAsync(frame,verifiedStation)) {
+                    frame=await ReadAfterNavigation(frame.Platform);
+                    if(!WechatPrices.Nearby(frame) && (!pricePage ||
+                        !(WechatPrices.HasStation(frame,station) || IsStationShell(frame))))
+                        frame=await ReadAfterNavigation(frame.Platform);
+                } else {
+                    frame=await ReadAfterNavigation(frame.Platform);
+                }
+                pricePage=IsPricePage(frame);
+            }
+            return frame;
+        }
+
         private static WechatComparisonRow ToRow(string platform,string city,WechatStation station,WechatTariff tariff) {
             return new WechatComparisonRow { Platform=platform,Station=station.Name,City=city??WechatPrices.CityFromStation(station.Name),
                 Value=tariff.Total,EnergyValue=tariff.Energy,ServiceValue=tariff.Service,PriceType=tariff.PriceType,
+                ChargeType=(tariff.Connector??station.Connector)=="快慢充均有"?"快慢充（报价未区分）":
+                    tariff.Connector??station.Connector??"桩型未标明",
                 Period=tariff.Period,DistanceKm=station.DistanceKm,Observed=DateTimeOffset.Now };
         }
 
@@ -214,9 +305,22 @@ namespace NearCharge
             return last;
         }
 
-        private static async Task<WechatFrame> ReadAfterNavigation(string platform) {
-            await Task.Delay(720);
-            return await WechatWindow.ReadAsync(platform);
+        private async Task<WechatFrame> ReadAfterNavigation(string platform) {
+            await Task.Delay(570);
+            return await ReadSafePage(platform);
+        }
+
+        private async Task<WechatFrame> ReadSafePage(string platform) {
+            while(true) {
+                await WaitUntilReading();
+                try {
+                    var frame=await WechatWindow.ReadAsync(platform);
+                    if(paused!=null) continue; // Re-read after pause before issuing another UI action.
+                    if(closing) throw new OperationCanceledException();
+                    if(WechatPrices.IsPromotion(frame)) throw new PromoPageException();
+                    return frame;
+                } catch(InvalidOperationException) when(paused!=null) { }
+            }
         }
     }
 }

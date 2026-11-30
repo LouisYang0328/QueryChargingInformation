@@ -48,5 +48,16 @@ static class WechatPriceChecks
             L("活动条背后的充电站",48,1260,325),L("1.5km",680,1267,72));
         Check(WechatPrices.Stations(cards).Single().Name=="示例甲充电站",
             "DiDi floating coupon strip cannot be mistaken for a station link");
+        var flat=Frame(Platforms.Teld,L("价格",295,161,52),L("电费",466,161,56),L("服务费",636,161,84),
+            L("全天统一价",42,373,168),L("1.31",300,370,75),L("0.71",466,371,76),L("0.60",638,371,76));
+        Check(WechatPrices.CurrentTariff(flat,now).Period=="全天","flat all-day rate with verified fee components");
+        var slow=Frame(Platforms.StateGrid);
+        slow.ConnectorLabels=new[]{"快充 0","慢充 5"};
+        Check(WechatPrices.ConnectorForStation(slow)=="慢充","a zero fast charger count is not marked as fast charging");
+        slow.ConnectorLabels=new[]{"快充 2","慢充 5"};
+        Check(WechatPrices.ConnectorForStation(slow)=="快慢充均有","known mixed connector availability");
+        Check(WechatPrices.IsPromotion(Frame(Platforms.Didi,L("滴滴充电有礼",290,70,205))) &&
+            !WechatPrices.IsPromotion(Frame(Platforms.Didi,L("附近",210,80,85),L("立即领取",248,210,120))),
+            "full promotion page detected without treating an inline banner as a full page");
     }
 }

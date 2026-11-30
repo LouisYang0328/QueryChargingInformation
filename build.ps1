@@ -18,7 +18,7 @@ $release = Join-Path $root 'dist/NearCharge'
 $null = New-Item -ItemType Directory -Force -Path $release
 Copy-Item -LiteralPath $exe -Destination $release -Force
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $release -Force
-$zip = Join-Path $root 'dist/NearCharge-0.4.0-win-x64.zip'
+$zip = Join-Path $root 'dist/NearCharge-0.4.1-win-x64.zip'
 # Explicit allowlist keeps local cache and preferences out of the distributable.
 Compress-Archive -LiteralPath (Join-Path $release 'NearCharge.exe'),(Join-Path $release 'README.md') -DestinationPath $zip -Force
 $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash

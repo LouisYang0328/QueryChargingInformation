@@ -18,6 +18,7 @@
             <TextBlock Text="{Binding Service, StringFormat='服务费 {0}'}" FontSize="12"/>
           </WrapPanel>
           <WrapPanel Margin="0,4,0,0" TextElement.Foreground="{StaticResource Muted}" TextElement.FontSize="11">
+            <TextBlock Text="{Binding ChargeType}" FontWeight="SemiBold" Margin="0,0,8,0"/>
             <TextBlock Text="{Binding Period}" Margin="0,0,8,0"/>
             <TextBlock Text="{Binding City}" Margin="0,0,8,0"/>
             <TextBlock Text="{Binding ReadTime, StringFormat='读取 {0}'}"/>
@@ -51,6 +52,7 @@
     <Border Background="#153B34" Padding="22,14">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="PauseButton" Content="暂停读取" Click="PauseClick" IsEnabled="False" Foreground="White" Background="#31594E" BorderBrush="#80A89B" Margin="0,0,8,0"/>
           <Button x:Name="RefreshButton" Content="刷新微信报价" Click="RefreshClick" Foreground="White" Background="#08745E" BorderBrush="#80A89B"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal">

@@ -26,6 +26,7 @@ namespace NearCharge
         public IntPtr WindowHandle;
         public int Width, Height;
         public List<WechatLine> Lines = new List<WechatLine>();
+        internal string[] ConnectorLabels = new string[0];
         internal DateTime CapturedUtc;
     }
 
@@ -176,13 +177,14 @@ namespace NearCharge
                 var tariffBadge=new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Image),
                     new PropertyCondition(AutomationElement.NameProperty,"当前时段"));
                 var lines=new List<WechatLine>();
-                var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","场站详情","站点详情","电站详情","滴滴充电有礼"}
+                var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","场站详情","站点详情","电站详情","滴滴充电有礼","领券中心","充电有礼","充电券包","特省钱","优惠活动","广告详情","快充桩","慢充桩"}
                     .Select(n=>(Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
                 var navigation=root.FindAll(TreeScope.Descendants,new AndCondition(visible,lineType,navTitles));
                 var texts=document.FindAll(TreeScope.Descendants,new AndCondition(visible,new OrCondition(lineType,tariffBadge)));
                 if(texts.Count>1200) return null;
                 foreach(AutomationElement text in texts.Cast<AutomationElement>().Concat(navigation.Cast<AutomationElement>()
-                    .Where(item=>item.Current.BoundingRectangle.Bottom<area.Top+area.Height*.105))) {
+                    .Where(item=>item.Current.BoundingRectangle.Bottom<area.Top+area.Height*
+                        (item.Current.Name=="快充桩" || item.Current.Name=="慢充桩"?.205:.105)))) {
                     var rect=text.Current.BoundingRectangle;
                     if(rect.IsEmpty || rect.Width<1 || rect.Height<1 || rect.Left<area.Left-1 || rect.Right>area.Right+1 ||
                         rect.Top<area.Top-1 || rect.Bottom>area.Bottom+1) continue;
@@ -194,6 +196,11 @@ namespace NearCharge
                 }
                 if(lines.Count<4 || !IsTarget(frame.WindowHandle,frame.Platform) || Bounds(frame.WindowHandle)!=area ||
                     !Uncovered(frame.WindowHandle,area)) return null;
+                if(lines.Any(l=>WechatPrices.Clean(l.Text)=="站点详情" || WechatPrices.Clean(l.Text)=="场站详情" ||
+                    WechatPrices.Clean(l.Text)=="扫码充电")) {
+                    frame.ConnectorLabels=document.FindAll(TreeScope.Descendants,lineType).Cast<AutomationElement>()
+                        .Select(l=>l.Current.Name).Where(WechatPrices.IsConnectorCount).Distinct().Take(12).ToArray();
+                }
                 frame.Width=area.Width; frame.Height=area.Height; frame.CapturedUtc=DateTime.UtcNow;
                 return lines.OrderBy(l=>l.Top).ThenBy(l=>l.Left).ToList();
             } catch(ElementNotAvailableException) { return null; }
@@ -241,6 +248,23 @@ namespace NearCharge
         private static bool IsCurrent(WechatFrame frame,Rectangle area) {
             return frame.CapturedUtc>=DateTime.UtcNow.AddSeconds(-10) && frame.Width==area.Width && frame.Height==area.Height &&
                 IsTarget(frame.WindowHandle,frame.Platform) && Uncovered(frame.WindowHandle,area);
+        }
+
+        internal static async Task<string> ReadConnectorBadgeAsync(WechatFrame frame) {
+            var engine=OcrEngine.TryCreateFromLanguage(new Language("zh-Hans"));
+            if(engine==null) return null;
+            var capture=new WechatFrame { Platform=frame.Platform,WindowHandle=frame.WindowHandle };
+            try {
+                using(var image=Capture(capture)) {
+                    var result=await engine.RecognizeAsync(image);
+                    var words=result.Lines.SelectMany(l=>l.Words).Where(w=>w.BoundingRect.Y>capture.Height*.20 &&
+                        w.BoundingRect.Bottom<capture.Height*.72 && w.BoundingRect.Right<capture.Width*.42)
+                        .Select(w=>WechatPrices.Clean(w.Text)).ToArray();
+                    bool fast=words.Any(w=>w=="快" || w=="快充" || w=="直流" || w=="超充");
+                    bool slow=words.Any(w=>w=="慢" || w=="慢充" || w=="交流");
+                    return fast && slow?"快慢充均有":fast?"快充":slow?"慢充":null;
+                }
+            } catch(InvalidOperationException) { return null; }
         }
 
         internal static bool TryClickRecognized(WechatFrame frame,double x,double y) {
