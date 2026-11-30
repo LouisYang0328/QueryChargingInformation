@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
@@ -41,6 +42,8 @@ namespace NearCharge
 
     public static class WechatWindow
     {
+        private static readonly Regex BadgeCounter=new Regex(@"^(?:空闲|闲)(?:\d|$)");
+
         [StructLayout(LayoutKind.Sequential)]
         private struct Point32 { public int X, Y; }
         [StructLayout(LayoutKind.Sequential)]
@@ -197,32 +200,41 @@ namespace NearCharge
                 var lines=new List<WechatLine>();
                 var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","费用说明","场站详情","站点详情","电站详情","滴滴充电有礼","领券中心","充电有礼","充电券包","特省钱","优惠活动","广告详情","移动积分兑换","快充桩","慢充桩"}
                     .Select(n=>(Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
-                var navigation=root.FindAll(TreeScope.Descendants,new AndCondition(visible,lineType,navTitles));
-                var texts=document.FindAll(TreeScope.Descendants,background ? (Condition)new OrCondition(lineType,new AndCondition(visible,tariffBadge)) :
-                    new AndCondition(visible,new OrCondition(lineType,tariffBadge)));
+                var properties=new CacheRequest { TreeFilter=Automation.RawViewCondition };
+                properties.Add(AutomationElement.NameProperty);
+                properties.Add(AutomationElement.BoundingRectangleProperty);
+                properties.Add(AutomationElement.IsOffscreenProperty);
+                properties.Add(AutomationElement.ControlTypeProperty);
+                AutomationElementCollection navigation, texts;
+                using(properties.Activate()) {
+                    navigation=root.FindAll(TreeScope.Descendants,new AndCondition(visible,lineType,navTitles));
+                    texts=document.FindAll(TreeScope.Descendants,background
+                        ? (Condition)new OrCondition(lineType,new AndCondition(visible,tariffBadge))
+                        : new AndCondition(visible,new OrCondition(lineType,tariffBadge)));
+                }
                 if(texts.Count>1200) return null;
                 object textPattern=null;
                 if(background && (frame.Platform==Platforms.Didi || frame.Platform==Platforms.Teld))
                     document.TryGetCurrentPattern(TextPattern.Pattern,out textPattern);
+                var visibleLines=new HashSet<(string Text,double Left,double Top)>();
+                var listLines=background?new HashSet<(string Text,double Left,double Top)>():null;
                 foreach(AutomationElement text in texts.Cast<AutomationElement>().Concat(navigation.Cast<AutomationElement>()
-                    .Where(item=>item.Current.BoundingRectangle.Bottom<area.Top+area.Height*
-                        (item.Current.Name=="快充桩" || item.Current.Name=="慢充桩"?.205:.105)))) {
-                    var rect=text.Current.BoundingRectangle;
+                    .Where(item=>item.Cached.BoundingRectangle.Bottom<area.Top+area.Height*
+                        (item.Cached.Name=="快充桩" || item.Cached.Name=="慢充桩"?.205:.105)))) {
+                    var entry=text.Cached;
+                    var rect=entry.BoundingRectangle;
                     if(rect.IsEmpty || rect.Width<1 || rect.Height<1 || rect.Left<area.Left-1 || rect.Right>area.Right+1)
                         continue;
-                    bool inViewport=!text.Current.IsOffscreen && rect.Top>=area.Top-1 && rect.Bottom<=area.Bottom+1;
+                    bool inViewport=!entry.IsOffscreen && rect.Top>=area.Top-1 && rect.Bottom<=area.Bottom+1;
                     if(!inViewport && !background) continue;
-                    var value=text.Current.Name;
-                    if(string.IsNullOrWhiteSpace(value)) continue;
-                    var line=new WechatLine { Text=value.Trim(), Left=rect.Left-area.Left, Top=rect.Top-area.Top,
+                    if(string.IsNullOrWhiteSpace(entry.Name)) continue;
+                    var line=new WechatLine { Text=entry.Name.Trim(), Left=rect.Left-area.Left, Top=rect.Top-area.Top,
                         Width=rect.Width, Height=rect.Height };
-                    if(inViewport && !lines.Any(x=>x.Text==line.Text && x.Left==line.Left && x.Top==line.Top))
-                        lines.Add(line);
-                    if(!background || !text.Current.ControlType.Equals(ControlType.Text)) continue;
-                    if(frame.NearbyListLines.Any(x=>x.Text==line.Text && x.Left==line.Left && x.Top==line.Top)) continue;
+                    var key=(line.Text,line.Left,line.Top);
+                    if(inViewport && visibleLines.Add(key)) lines.Add(line);
+                    if(!background || entry.ControlType!=ControlType.Text || !listLines.Add(key)) continue;
                     frame.NearbyListLines.Add(line);
-                    if(textPattern is TextPattern pattern && line.Left>area.Width*.59 &&
-                        Regex.IsMatch(WechatPrices.Clean(value),@"^(?:空闲|闲)(?:\d|$)")) {
+                    if(textPattern is TextPattern pattern && line.Left>area.Width*.59 && BadgeCounter.IsMatch(WechatPrices.Clean(line.Text))) {
                         var kind=ReadAccessibleBadge(pattern,text,frame.Platform);
                         if(kind!=null) frame.PortBadges.Add(new WechatLine { Text=kind,Left=line.Left-1,Top=line.Top,
                             Width=1,Height=line.Height });
@@ -233,8 +245,10 @@ namespace NearCharge
                     (!background && !Uncovered(frame.WindowHandle,area))) return null;
                 if(lines.Any(l=>WechatPrices.Clean(l.Text)=="站点详情" || WechatPrices.Clean(l.Text)=="场站详情" ||
                     WechatPrices.Clean(l.Text)=="扫码充电")) {
-                    frame.ConnectorLabels=document.FindAll(TreeScope.Descendants,lineType).Cast<AutomationElement>()
-                        .Select(l=>l.Current.Name).Where(WechatPrices.IsConnectorCount).Distinct().Take(12).ToArray();
+                    AutomationElementCollection connectorTexts;
+                    using(properties.Activate()) connectorTexts=background?texts:document.FindAll(TreeScope.Descendants,lineType);
+                    frame.ConnectorLabels=connectorTexts.Cast<AutomationElement>().Where(l=>l.Cached.ControlType==ControlType.Text)
+                        .Select(l=>l.Cached.Name).Where(WechatPrices.IsConnectorCount).Distinct().Take(12).ToArray();
                 }
                 frame.Width=area.Width; frame.Height=area.Height; frame.CapturedUtc=DateTime.UtcNow;
                 frame.IsMinimized=minimized;
@@ -266,8 +280,8 @@ namespace NearCharge
             return null;
         }
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>> BackgroundReads =
-            new System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>>();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,SemaphoreSlim> BackgroundReadGates =
+            new System.Collections.Concurrent.ConcurrentDictionary<string,SemaphoreSlim>();
 
         internal static IntPtr ForegroundConnectorWindow(out string platform) {
             platform=null;
@@ -279,9 +293,13 @@ namespace NearCharge
         }
 
         internal static WechatFrame ReadForegroundConnectorWindow(IntPtr handle,string platform) {
-            if(handle!=GetForegroundWindow()) return null;
-            var frame=ReadBackgroundFrame(platform,handle);
-            return handle==GetForegroundWindow() && !frame.IsMinimized && frame.PortBadges.Count>0 ? frame : null;
+            var gate=BackgroundReadGates.GetOrAdd(platform,_=>new SemaphoreSlim(1,1));
+            if(!gate.Wait(0)) return null;
+            try {
+                if(handle!=GetForegroundWindow()) return null;
+                var frame=ReadBackgroundFrame(platform,handle);
+                return handle==GetForegroundWindow() && !frame.IsMinimized && frame.PortBadges.Count>0 ? frame : null;
+            } finally { gate.Release(); }
         }
 
         private static WechatFrame ReadBackgroundFrame(string platform,IntPtr handle) {
@@ -305,13 +323,27 @@ namespace NearCharge
         }
 
         internal static async Task<WechatFrame> ReadBackgroundAsync(string platform) {
-            var job=BackgroundReads.GetOrAdd(platform,key=>Task.Run(()=>ReadBackgroundFrame(key,Find(key))));
-            if(await Task.WhenAny(job,Task.Delay(8000))!=job)
-                throw new InvalidOperationException("后台读取超时，请稍后刷新。");
-            try { return await job; }
-            finally {
-                ((ICollection<KeyValuePair<string,Task<WechatFrame>>>)BackgroundReads)
-                    .Remove(new KeyValuePair<string,Task<WechatFrame>>(platform,job));
+            var gate=BackgroundReadGates.GetOrAdd(platform,_=>new SemaphoreSlim(1,1));
+            const string timeoutMessage="后台读取超时，请稍后刷新。";
+            using(var deadline=new CancellationTokenSource(8000)) {
+                try {
+                    await gate.WaitAsync(deadline.Token).ConfigureAwait(false);
+                } catch(OperationCanceledException) {
+                    throw new InvalidOperationException(timeoutMessage);
+                }
+                var job=Task.Run(()=>{
+                    try { return ReadBackgroundFrame(platform,Find(platform)); }
+                    finally { gate.Release(); }
+                });
+                // The UI can time out while the native provider is still busy.
+                // Release the gate only when the worker has actually stopped.
+                if(await Task.WhenAny(job,Task.Delay(Timeout.Infinite,deadline.Token)).ConfigureAwait(false)!=job) {
+                    _=job.ContinueWith(faulted=>{ _=faulted.Exception; },CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted|TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+                    throw new InvalidOperationException(timeoutMessage);
+                }
+                deadline.Cancel();
+                return await job.ConfigureAwait(false);
             }
         }
 
@@ -330,8 +362,7 @@ namespace NearCharge
                         try { if(!PrintWindow(frame.WindowHandle,dc,3)) return; }
                         finally { graphics.ReleaseHdc(dc); }
                     }
-                    foreach(var marker in frame.Lines.Where(l=>l.Left>frame.Width*.59 &&
-                        Regex.IsMatch(WechatPrices.Clean(l.Text),@"^(?:空闲|闲)(?:\d|$)"))) {
+                    foreach(var marker in frame.Lines.Where(l=>l.Left>frame.Width*.59 && BadgeCounter.IsMatch(WechatPrices.Clean(l.Text)))) {
                         var type=BadgeLeftOf(bitmap,marker,frame.Platform);
                         if(type==null) continue;
                         frame.PortBadges.Insert(0,new WechatLine { Text=type,Left=marker.Left-1,Top=marker.Top,

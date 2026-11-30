@@ -115,8 +115,11 @@ namespace NearCharge
             if(handle==IntPtr.Zero) return;
             capturingConnectorTypes=true;
             try {
-                var frame=await Task.Run(()=>WechatWindow.ReadForegroundConnectorWindow(handle,platform));
-                if(frame!=null && !closing) connectorHints[platform].Apply(handle,false,BackgroundRows(frame));
+                var rows=await Task.Run(()=>{
+                    var frame=WechatWindow.ReadForegroundConnectorWindow(handle,platform);
+                    return frame==null?null:WechatQuotes.FromList(frame);
+                });
+                if(rows!=null && !closing) connectorHints[platform].Apply(handle,false,rows);
             } catch(InvalidOperationException) {
                 // WeChat may close or replace the list while it is being sampled.
             } finally {
@@ -124,24 +127,36 @@ namespace NearCharge
             }
         }
 
-        private async Task RefreshSilentlyAsync() {
+        private void BeginRefresh(string buttonText,string supplierStatus) {
             RefreshButton.IsEnabled=DetailButton.IsEnabled=false;
             PauseButton.IsEnabled=true;
-            RefreshButton.Content="后台读取…";
+            RefreshButton.Content=buttonText;
             foreach(var supplier in suppliers) {
                 supplier.Rows.Clear();
-                supplier.Status="后台读取中";
+                supplier.Status=supplierStatus;
             }
+        }
+
+        private void FinishRefresh() {
+            PauseButton.IsEnabled=false;
+            ResumeRead();
+            RefreshButton.IsEnabled=DetailButton.IsEnabled=true;
+            RefreshButton.Content="刷新微信报价";
+        }
+
+        private string PlatformCount {
+            get { return suppliers.Count(s=>s.Rows.Count>0)+"/"+suppliers.Length+" 个平台"; }
+        }
+
+        private async Task RefreshSilentlyAsync() {
+            BeginRefresh("后台读取…","后台读取中");
             Status.Text=suppliers.Length+" 个平台并行读取。桩数按空闲／总数显示。";
             try {
                 await Task.WhenAll(suppliers.Select(ReadSupplierSilently));
             } finally {
                 if(!closing) {
-                    RefreshButton.IsEnabled=DetailButton.IsEnabled=true;
-                    PauseButton.IsEnabled=false;
-                    ResumeRead();
-                    RefreshButton.Content="刷新微信报价";
-                    Status.Text=suppliers.Count(s=>s.Rows.Count>0)+"/"+suppliers.Length+" 个平台 · "+suppliers.Sum(s=>s.Rows.Count)+
+                    FinishRefresh();
+                    Status.Text=PlatformCount+" · "+suppliers.Sum(s=>s.Rows.Count)+
                         " 条后台记录 · 桩数为空闲／总数";
                 }
             }
@@ -151,7 +166,7 @@ namespace NearCharge
             try {
                 await WaitUntilReading();
                 var frame=await WechatWindow.ReadBackgroundAsync(supplier.Platform);
-                var rows=await Task.Run(()=>BackgroundRows(frame));
+                var rows=await Task.Run(()=>WechatQuotes.FromList(frame));
                 await WaitUntilReading();
                 if(connectorHints.TryGetValue(frame.Platform,out var hints)) hints.Apply(frame.WindowHandle,frame.IsMinimized,rows);
                 foreach(var row in rows) supplier.AddVerified(row);
@@ -165,36 +180,9 @@ namespace NearCharge
             }
         }
 
-        internal static List<WechatComparisonRow> BackgroundRows(WechatFrame frame) {
-            var now=DateTimeOffset.Now;
-            var rows=new List<WechatComparisonRow>();
-            if(WechatPrices.IsPromotion(frame)) return rows;
-            var cards=WechatPrices.Stations(frame,true);
-            foreach(var station in cards.Take(SupplierQuotes.Limit)) {
-                var amount=WechatPrices.CardPrice(frame,WechatPrices.CardLines(frame,station,cards,true),out string type);
-                rows.Add(new WechatComparisonRow { Platform=frame.Platform,Station=station.Name,
-                    City=WechatPrices.CityFromStation(station.Name)??(frame.Platform==Platforms.Didi?null:WechatPrices.City(frame)),
-                    DistanceKm=station.DistanceKm,ChargeType=station.Connector??"桩型未标明",
-                    Fast=station.Fast,Slow=station.Slow,Unspecified=station.Unspecified,Observed=now,
-                    Value=amount,PriceType=type??"报价未读取" });
-            }
-            if(cards.Count==0) {
-                var station=WechatPrices.OpenDidiStation(frame);
-                var tariff=station==null?null:WechatPrices.CurrentTariff(frame,now);
-                if(tariff!=null) rows.Add(ToRow(frame.Platform,null,station,tariff));
-            }
-            return rows;
-        }
-
         private async Task RefreshWechatAsync() {
-            RefreshButton.IsEnabled=DetailButton.IsEnabled=false;
-            PauseButton.IsEnabled=true;
             string interruption=null;
-            RefreshButton.Content="正在读取…";
-            foreach(var supplier in suppliers) {
-                supplier.Rows.Clear();
-                supplier.Status="等待查询";
-            }
+            BeginRefresh("正在读取…","等待查询");
             try {
                 foreach(var supplier in suppliers) {
                     if(closing) return;
@@ -218,13 +206,10 @@ namespace NearCharge
                 }
             } finally {
                 if(!closing) {
-                    PauseButton.IsEnabled=false;
-                    ResumeRead();
-                    RefreshButton.IsEnabled=DetailButton.IsEnabled=true;
-                    RefreshButton.Content="刷新微信报价";
+                    FinishRefresh();
                     var rows=suppliers.SelectMany(s=>s.Rows).ToList();
                     var cities=rows.Select(r=>r.City).Where(c=>!string.IsNullOrEmpty(c)).Distinct().ToList();
-                    Status.Text=(interruption==null?"":interruption+" · 本轮已中止 · ")+suppliers.Count(s=>s.Rows.Count>0)+"/"+suppliers.Length+" 个平台 · "+rows.Count+
+                    Status.Text=(interruption==null?"":interruption+" · 本轮已中止 · ")+PlatformCount+" · "+rows.Count+
                         " 条当前时段报价 · "+(cities.Count>1?"小程序显示了不同城市，请确认定位":"距离及适用价格以小程序为准");
                 }
             }
@@ -239,7 +224,7 @@ namespace NearCharge
                 var detail=await ReadDidiTariff(frame);
                 frame=detail.Frame;
                 if(detail.Tariff!=null) {
-                    supplier.AddVerified(ToRow(platform,null,open,detail.Tariff));
+                    supplier.AddVerified(WechatQuotes.FromTariff(platform,null,open,detail.Tariff));
                     attempted.Add(WechatPrices.Clean(open.Name));
                 }
             }
@@ -299,7 +284,7 @@ namespace NearCharge
                 var tariff=detail.Tariff;
                 bool pricePage=IsPricePage(frame);
                 if(tariff!=null) {
-                    supplier.AddVerified(ToRow(platform,city,station,tariff));
+                    supplier.AddVerified(WechatQuotes.FromTariff(platform,city,station,tariff));
                 } else { unavailable++; }
                 frame=await ReturnToNearby(frame,station,pricePage);
                 if(!WechatPrices.Nearby(frame)) { stopReason="未能回到附近列表"; break; }
@@ -395,15 +380,6 @@ namespace NearCharge
                 pricePage=IsPricePage(frame);
             }
             return frame;
-        }
-
-        private static WechatComparisonRow ToRow(string platform,string city,WechatStation station,WechatTariff tariff) {
-            return new WechatComparisonRow { Platform=platform,Station=station.Name,City=station.City??city??WechatPrices.CityFromStation(station.Name),
-                Fast=station.Fast,Slow=station.Slow,Unspecified=station.Unspecified,
-                Value=tariff.Total,EnergyValue=tariff.Energy,ServiceValue=tariff.Service,PriceType=tariff.PriceType,
-                ChargeType=(tariff.Connector??station.Connector)=="快慢充均有"?"快慢充（报价未区分）":
-                    tariff.Connector??station.Connector??"桩型未标明",
-                Period=tariff.Period,DistanceKm=station.DistanceKm,Observed=DateTimeOffset.Now };
         }
 
         private async Task<(WechatFrame Frame,WechatTariff Tariff)> ReadDidiTariff(WechatFrame frame) {

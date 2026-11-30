@@ -89,14 +89,14 @@ static class WechatPriceChecks
             L("下一个充电站",86,488,305,40),L("12.6km",683,488,78));
         split.PortBadges.Add(L("快",573,381,1));
         split.PortBadges.Add(L("慢",687,381,1));
-        var rows=MainWindow.BackgroundRows(split);
+        var rows=WechatQuotes.FromList(split);
         Check(rows[0].Value==.95m && rows[0].FastPorts=="快充 1/2" && rows[0].SlowPorts=="慢充 3/4" &&
             rows[0].ChargeTypeNote==null && rows[0].FeeSummary==null && rows[1].FastPorts==null,
             "background card pairs separate split fast and slow counts to the correct station");
         var didi=Frame(Platforms.Didi,L("附近",190,60,75),L("示例充电站",49,330,270,45),L("1.1km",694,340,63),
             L("1.00",65,409,80,40),L("00",147,426,30,23),L("¥",49,427,14,21),
             L("会员优惠",59,470,84,25),L("已减",157,470,40,25),L("0.0500",197,470,56,25),L("/度",253,470,31,25));
-        Check(MainWindow.BackgroundRows(didi).Single().Value==1m,"discount amount cannot replace a list price");
+        Check(WechatQuotes.FromList(didi).Single().Value==1m,"discount amount cannot replace a list price");
         didi.NearbyListLines.AddRange(didi.Lines);
         didi.NearbyListLines.AddRange(new[] {
             L("示例第一充电站",49,-221,280,45),L("500m",694,-211,60),
@@ -106,7 +106,7 @@ static class WechatPriceChecks
             L("1.25",65,1663,80,40),L("¥",49,1680,14,21),L("/度",182,1677,35)
         });
         didi.PortBadges.Add(L("快",677,-100,1));
-        var loadedRows=MainWindow.BackgroundRows(didi);
+        var loadedRows=WechatQuotes.FromList(didi);
         Check(loadedRows.Count==3 && loadedRows[0].Value==1.20m && loadedRows[0].FastPorts=="快充 0/6" &&
             loadedRows[2].Value==1.25m && WechatPrices.Stations(didi).Count==1,
             "background reads loaded cards above and below the viewport with zero availability");
@@ -114,12 +114,12 @@ static class WechatPriceChecks
             L("451m",289,559,53),L("1.53",49,613,74,47),L("元/度起(含服务费)",122,632,160,23),
             L("闲4",711,624,38),L("/5",750,624,21));
         national.PortBadges.Add(L("慢",710,624,1));
-        var row=MainWindow.BackgroundRows(national).Single();
+        var row=WechatQuotes.FromList(national).Single();
         Check(row.PriceType=="列表起价" && row.Value==1.53m && row.SlowPorts=="慢充 4/5",
             "State Grid starting price and slow availability retain their exact meaning");
         national.Lines.RemoveAt(0);
         national.Lines.AddRange(new[]{L("免费停车",46,260,105),L("高速路站",322,260,106),L("筛选",687,255,57)});
-        Check(MainWindow.BackgroundRows(national).Single().SlowPorts=="慢充 4/5",
+        Check(WechatQuotes.FromList(national).Single().SlowPorts=="慢充 4/5",
             "State Grid list remains readable after the search field scrolls away");
         national.Lines.Add(L("价格详情",286,62,205));
         Check(!WechatPrices.Nearby(national),"the collapsed list behind an open price detail is ignored");
@@ -127,7 +127,7 @@ static class WechatPriceChecks
         Check(row.ChargeTypeNote==null && new WechatComparisonRow { ChargeType="慢充" }.ChargeTypeNote=="慢充",
             "charger type is displayed once and retained when its availability is unknown");
         national.Lines.First(l=>l.Text=="闲4").Text="闲9";
-        Check(MainWindow.BackgroundRows(national).Single().SlowPorts==null,
+        Check(WechatQuotes.FromList(national).Single().SlowPorts==null,
             "an availability count greater than the total is excluded");
         Check(WechatWindow.AccessibleBadgeColor(26367,Platforms.Didi)=="快" &&
             WechatWindow.AccessibleBadgeColor(9996158,Platforms.Didi)=="慢" &&
@@ -139,14 +139,14 @@ static class WechatPriceChecks
         hint.Apply(window,false,new[]{row});
         national.PortBadges.Clear();
         national.Lines.First(l=>l.Text=="闲9").Text="闲2";
-        var updated=MainWindow.BackgroundRows(national).Single();
+        var updated=WechatQuotes.FromList(national).Single();
         hint.Apply(window,true,new[]{updated});
         Check(updated.SlowPorts=="慢充 2/5" && updated.Unspecified==null,
             "minimized State Grid reads the current count and reuses only a confirmed type");
-        var offscreen=MainWindow.BackgroundRows(national).Single();
+        var offscreen=WechatQuotes.FromList(national).Single();
         hint.Apply(window,false,new[]{offscreen});
         Check(offscreen.SlowPorts=="慢充 2/5","previously observed types remain available for cards outside the viewport");
-        var reopened=MainWindow.BackgroundRows(national).Single();
+        var reopened=WechatQuotes.FromList(national).Single();
         hint.Apply(new IntPtr(2),true,new[]{reopened});
         Check(reopened.SlowPorts==null && reopened.OtherPorts=="桩型未标明 2/5",
             "an unverified minimized badge is never labeled using another window");
@@ -156,7 +156,7 @@ static class WechatPriceChecks
             L("¥",48,794,13,23),L("1.1800",62,780,116,45),L("星会员",183,795,67),
             L("¥",251,794,13,23),L("1.0330",267,788,85),L("闲0",686,788,39),L("/4",728,788,27));
         star.PortBadges.Add(L("快",685,788,1));
-        var starRow=MainWindow.BackgroundRows(star).Single();
+        var starRow=WechatQuotes.FromList(star).Single();
         Check(starRow.Value==1.1800m && starRow.PriceType=="普通价" && starRow.DistanceKm==7.17 &&
             starRow.FastPorts=="快充 0/4","Star Charge separates standard and member price and keeps zero availability");
         star.Lines.Add(L("扫码充电",375,1350,124));
