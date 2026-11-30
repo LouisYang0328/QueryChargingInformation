@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -23,6 +24,7 @@ namespace NearCharge
         public double DistanceKm { get; internal set; }
         public DateTimeOffset Observed { get; internal set; }
         internal PortCount Fast, Slow, Unspecified;
+        internal int PortGroups;
         public string Price { get { return FormatAmount(Value); } }
         public string Distance { get { return "约 "+DistanceKm.ToString("0.###")+" km"; } }
         public string Energy { get { return FormatAmount(EnergyValue); } }
@@ -104,9 +106,8 @@ namespace NearCharge
             new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid),
             new SupplierQuotes(Platforms.StarCharge)
         };
-        private readonly Dictionary<string,ConnectorIconHints> connectorHints=new Dictionary<string,ConnectorIconHints> {
-            { Platforms.StateGrid,new ConnectorIconHints() }, { Platforms.StarCharge,new ConnectorIconHints() }
-        };
+        private readonly ConnectorIconHints connectorHints=new ConnectorIconHints(
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"data","connector-types.tsv"));
         private bool capturingConnectorTypes;
 
         private async void CaptureConnectorTypes(object sender,EventArgs e) {
@@ -119,7 +120,7 @@ namespace NearCharge
                     var frame=WechatWindow.ReadForegroundConnectorWindow(handle,platform);
                     return frame==null?null:WechatQuotes.FromList(frame);
                 });
-                if(rows!=null && !closing) connectorHints[platform].Apply(handle,false,rows);
+                if(rows!=null && !closing) connectorHints.Apply(false,rows);
             } catch(InvalidOperationException) {
                 // WeChat may close or replace the list while it is being sampled.
             } finally {
@@ -168,7 +169,8 @@ namespace NearCharge
                 var frame=await WechatWindow.ReadBackgroundAsync(supplier.Platform);
                 var rows=await Task.Run(()=>WechatQuotes.FromList(frame));
                 await WaitUntilReading();
-                if(connectorHints.TryGetValue(frame.Platform,out var hints)) hints.Apply(frame.WindowHandle,frame.IsMinimized,rows);
+                if(frame.Platform==Platforms.StateGrid || frame.Platform==Platforms.StarCharge)
+                    connectorHints.Apply(frame.IsMinimized,rows);
                 foreach(var row in rows) supplier.AddVerified(row);
                 supplier.Status=rows.Count>0 ? "后台读取 "+supplier.Rows.Count+" 站 · 桩数为空闲／总数" :
                     WechatPrices.IsPromotion(frame) ? "当前为活动页，请返回附近列表" : "请打开附近列表或含分项价格的站点页";

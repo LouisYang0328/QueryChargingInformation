@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using NearCharge;
 
@@ -134,22 +135,8 @@ static class WechatPriceChecks
             WechatWindow.AccessibleBadgeColor(6539053,Platforms.Teld)=="慢" &&
             WechatWindow.AccessibleBadgeColor(3355443,Platforms.StateGrid)==null,
             "minimized-window text colors classify only supported badges");
-        var hint=new ConnectorIconHints();
-        var window=new IntPtr(1);
-        hint.Apply(window,false,new[]{row});
         national.PortBadges.Clear();
         national.Lines.First(l=>l.Text=="闲9").Text="闲2";
-        var updated=WechatQuotes.FromList(national).Single();
-        hint.Apply(window,true,new[]{updated});
-        Check(updated.SlowPorts=="慢充 2/5" && updated.Unspecified==null,
-            "minimized State Grid reads the current count and reuses only a confirmed type");
-        var offscreen=WechatQuotes.FromList(national).Single();
-        hint.Apply(window,false,new[]{offscreen});
-        Check(offscreen.SlowPorts=="慢充 2/5","previously observed types remain available for cards outside the viewport");
-        var reopened=WechatQuotes.FromList(national).Single();
-        hint.Apply(new IntPtr(2),true,new[]{reopened});
-        Check(reopened.SlowPorts==null && reopened.OtherPorts=="桩型未标明 2/5",
-            "an unverified minimized badge is never labeled using another window");
 
         var star=Frame(Platforms.StarCharge,L("搜索",48,544,65),L("全部公桩",49,625,106),
             L("星星充电-示例物流充电站",92,727,425,46),L("7.17km",641,735,88),
@@ -159,7 +146,46 @@ static class WechatPriceChecks
         var starRow=WechatQuotes.FromList(star).Single();
         Check(starRow.Value==1.1800m && starRow.PriceType=="普通价" && starRow.DistanceKm==7.17 &&
             starRow.FastPorts=="快充 0/4","Star Charge separates standard and member price and keeps zero availability");
+        CheckConnectorHints(national,row,star,starRow);
         star.Lines.Add(L("扫码充电",375,1350,124));
         Check(!WechatPrices.Nearby(star),"Star Charge station details are separate from the nearby list");
+    }
+
+    private static void CheckConnectorHints(WechatFrame national,WechatComparisonRow nationalRow,WechatFrame star,WechatComparisonRow starRow) {
+        var path=Path.Combine(Path.GetTempPath(),"NearCharge-"+Guid.NewGuid().ToString("N")+".tsv");
+        try {
+            var first=new ConnectorIconHints(path);
+            var second=new ConnectorIconHints(path);
+            first.Apply(false,new[]{nationalRow});
+            second.Apply(false,new[]{starRow});
+            var reopened=new ConnectorIconHints(path);
+            star.PortBadges.Clear();
+            var currentNational=WechatQuotes.FromList(national).Single();
+            var currentStar=WechatQuotes.FromList(star).Single();
+            currentNational.Value=1.68m;
+            reopened.Apply(true,new[]{currentNational,currentStar});
+            Check(currentNational.SlowPorts=="慢充 2/5" && currentNational.Value==1.68m && currentStar.FastPorts=="快充 0/4",
+                "both providers keep verified types across restart and use the new price and idle count");
+
+            var differentTotal=WechatQuotes.FromList(national).Single();
+            differentTotal.Unspecified.Total=6;
+            var differentCity=WechatQuotes.FromList(national).Single();
+            differentCity.City="其他城市";
+            national.Lines.Add(L("闲1/2",560,624,61));
+            var mixed=WechatQuotes.FromList(national).Single();
+            reopened.Apply(true,new[]{differentTotal,differentCity,mixed});
+            Check(differentTotal.SlowPorts==null && differentCity.SlowPorts==null && mixed.SlowPorts==null && mixed.PortGroups==2,
+                "saved types are not guessed for other cities, capacities, or a mixed card");
+            national.Lines.RemoveAt(national.Lines.Count-1);
+
+            var records=File.ReadAllLines(path);
+            Check(records.Length==2 && records.All(record=>record.Split('\t').Length==4 && !record.Contains("充电站")),
+                "the local type cache contains no readable station names or live quotes");
+            File.WriteAllLines(path,records.Select(record=>record.Substring(0,record.LastIndexOf('\t')+1)+
+                DateTime.UtcNow.AddDays(-8).Ticks.ToString()).ToArray());
+            currentNational=WechatQuotes.FromList(national).Single();
+            new ConnectorIconHints(path).Apply(true,new[]{currentNational});
+            Check(currentNational.SlowPorts==null,"expired connector types are ignored after reopening");
+        } finally { File.Delete(path); }
     }
 }

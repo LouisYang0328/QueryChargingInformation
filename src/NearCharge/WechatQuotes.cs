@@ -17,7 +17,7 @@ namespace NearCharge
                 rows.Add(new WechatComparisonRow { Platform=frame.Platform,Station=station.Name,
                     City=WechatPrices.CityFromStation(station.Name)??city,
                     DistanceKm=station.DistanceKm,ChargeType=station.Connector??"桩型未标明",
-                    Fast=station.Fast,Slow=station.Slow,Unspecified=station.Unspecified,Observed=now,
+                    Fast=station.Fast,Slow=station.Slow,Unspecified=station.Unspecified,PortGroups=station.PortGroups,Observed=now,
                     Value=amount,PriceType=type??"报价未读取" });
             }
             if(cards.Count==0) {

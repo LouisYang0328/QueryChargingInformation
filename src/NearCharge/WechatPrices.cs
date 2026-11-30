@@ -13,37 +13,12 @@ namespace NearCharge
         internal double DistanceKm;
         internal WechatLine Title;
         internal PortCount Fast, Slow, Unspecified;
+        internal int PortGroups;
     }
 
     internal sealed class PortCount
     {
         internal int Idle, Total;
-    }
-
-    internal sealed class ConnectorIconHints
-    {
-        private IntPtr handle;
-        // Keep connector type and capacity only. The idle count always comes from
-        // the current read, and the mapping only applies to the same window session.
-        private readonly Dictionary<(string Station,int Total),bool> known = new Dictionary<(string,int),bool>();
-
-        internal void Apply(IntPtr window,bool minimized,IEnumerable<WechatComparisonRow> rows) {
-            if(handle!=window) { known.Clear(); handle=window; }
-            foreach(var row in rows) {
-                var name=WechatPrices.Clean(row.Station);
-                if(!minimized && row.Unspecified==null && (row.Fast!=null ^ row.Slow!=null)) {
-                    if(known.Count>=512) known.Clear();
-                    known[(name,(row.Fast??row.Slow).Total)]=row.Fast!=null;
-                    continue;
-                }
-                if(row.Fast!=null || row.Slow!=null || row.Unspecified==null ||
-                    !known.TryGetValue((name,row.Unspecified.Total),out bool isFast)) continue;
-                if(isFast) row.Fast=row.Unspecified;
-                else row.Slow=row.Unspecified;
-                row.Unspecified=null;
-                row.ChargeType=isFast?"快充":"慢充";
-            }
-        }
     }
 
     internal sealed class WechatTariff
@@ -210,6 +185,7 @@ namespace NearCharge
                 var count=IdleCount.Match(countText);
                 if(!count.Success || !int.TryParse(count.Groups[1].Value,out int idle) ||
                     !int.TryParse(count.Groups[2].Value,out int total) || idle>total || total==0) continue;
+                station.PortGroups++;
                 var typed=card.LastOrDefault(l=>l.Left<marker.Left && marker.Left-l.Left<=marker.Height*2.4 &&
                     Math.Abs(Y(l)-Y(marker))<marker.Height*.65 && Regex.IsMatch(Clean(l.Text),@"^[快慢](?:充)?$"));
                 var badge=frame.PortBadges.FirstOrDefault(l=>Math.Abs(l.Left+1-marker.Left)<2 && Math.Abs(l.Top-marker.Top)<2);
