@@ -68,14 +68,14 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal">
           <Border Background="#CCEF8D" CornerRadius="9" Width="43" Height="43" VerticalAlignment="Center"><Path Data="M 13,0 L 1,17 L 10,17 L 7,29 L 23,10 L 14,10 Z" Fill="#153B34" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-          <StackPanel Margin="13,0,0,0"><TextBlock Text="附近充电站" Foreground="White" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="滴滴充电  /  特来电  /  e充电" Foreground="#D0E4D5" FontSize="12"/></StackPanel>
+          <StackPanel Margin="13,0,0,0"><TextBlock Text="附近充电站" Foreground="White" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="滴滴充电  /  特来电  /  e充电  /  星星充电" Foreground="#D0E4D5" FontSize="12"/></StackPanel>
         </StackPanel>
       </DockPanel>
     </Border>
     <DockPanel Grid.Row="1" Margin="12,12,12,10">
       <TextBlock DockPanel.Dock="Top" Text="附近站点报价（元/度）" FontSize="19" FontWeight="SemiBold" Margin="6,0,0,9"/>
-      <ItemsControl x:Name="SupplierBoard" ItemTemplate="{StaticResource SupplierColumn}" AutomationProperties.Name="三平台分栏比价">
-        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="3"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <ItemsControl x:Name="SupplierBoard" ItemTemplate="{StaticResource SupplierColumn}" AutomationProperties.Name="平台分栏比价">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
       </ItemsControl>
     </DockPanel>
     <Border Grid.Row="2" Background="#E6EEE7" Padding="19,6"><TextBlock x:Name="Status" Text="后台刷新读取电脑版微信当前页面。桩数按空闲／总数显示。" TextWrapping="Wrap" Foreground="#2D5147" FontSize="12" AutomationProperties.LiveSetting="Polite"/></Border>

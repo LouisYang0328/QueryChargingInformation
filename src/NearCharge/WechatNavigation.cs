@@ -12,7 +12,7 @@ namespace NearCharge
 {
     internal static class WechatNavigation
     {
-        private static readonly string[] detailTitles={"场站详情","站点详情","电站详情","充电站详情","价格详情","充电价格详情","滴滴充电有礼"};
+        private static readonly string[] detailTitles={"场站详情","站点详情","电站详情","充电站详情","价格详情","充电价格详情","费用说明","滴滴充电有礼"};
         private static readonly SemaphoreSlim uiWorker=new SemaphoreSlim(1);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd,ref Point point);
@@ -171,7 +171,7 @@ namespace NearCharge
 
         private static string[] PlatformNames(string platform) {
             if(platform==Platforms.Didi || platform=="滴滴充电") return new[]{"滴滴充电","小桔充电"};
-            if(platform==Platforms.Teld || platform==Platforms.StateGrid) return new[]{platform};
+            if(platform==Platforms.Teld || platform==Platforms.StateGrid || platform==Platforms.StarCharge) return new[]{platform};
             return new string[0];
         }
         private static Condition Names(string[] names) {

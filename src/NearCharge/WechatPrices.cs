@@ -20,7 +20,7 @@ namespace NearCharge
         internal int Idle, Total;
     }
 
-    internal sealed class StateGridConnectorHints
+    internal sealed class ConnectorIconHints
     {
         private IntPtr handle;
         // Keep connector type and capacity only. The idle count always comes from
@@ -111,6 +111,11 @@ namespace NearCharge
 
         internal static bool Nearby(WechatFrame frame) {
             if(frame.Lines.Any(l=>l.Top<frame.Height*.105 && IsPageTitle(l.Text))) return false;
+            if(frame.Platform==Platforms.StarCharge) {
+                var header=new HashSet<string>(frame.Lines.Where(l=>Y(l)<frame.Height*.56).Select(l=>Clean(l.Text)));
+                return header.Contains("搜索") && header.Contains("全部公桩") &&
+                    !frame.Lines.Any(l=>Clean(l.Text)=="扫码充电");
+            }
             bool nav=frame.Lines.Any(l=>l.Top<frame.Height*.19 &&
                 Regex.IsMatch(Clean(l.Text),@"^(?:附近|搜索充电站|搜索电站[/／]目的地)$"));
             if(nav) return true;
@@ -125,7 +130,12 @@ namespace NearCharge
         }
 
         internal static bool IsPageTitle(string text) {
-            return Regex.IsMatch(Clean(text),@"^(?:场站详情|站点详情|电站详情|价格详情|充电价格详情|滴滴充电有礼)$");
+            return IsPriceTitle(text) || Regex.IsMatch(Clean(text),@"^(?:场站详情|站点详情|电站详情|滴滴充电有礼)$");
+        }
+
+        internal static bool IsPriceTitle(string text) {
+            string label=Clean(text);
+            return label=="价格详情" || label=="充电价格详情" || label=="费用说明";
         }
 
         internal static string City(WechatFrame frame) {
@@ -216,6 +226,20 @@ namespace NearCharge
 
         internal static decimal? CardPrice(WechatFrame frame,WechatLine[] card,out string type) {
             type=null;
+            if(frame.Platform==Platforms.StarCharge) {
+                // The standard price starts at the left edge. A 星会员 price can
+                // follow it on the same line and also has a currency symbol.
+                var regularAmounts=(from symbol in card
+                             where symbol.Left<frame.Width*.12 && Clean(symbol.Text)=="¥"
+                             from price in card
+                             where price.Left>=symbol.Left && price.Left<symbol.Left+symbol.Width+symbol.Height*.65 &&
+                                 Money.IsMatch(Clean(price.Text)) &&
+                                 Math.Abs(Y(price)-Y(symbol))<Math.Max(price.Height,symbol.Height)*.6
+                             select Clean(price.Text)).Distinct().ToArray();
+                if(regularAmounts.Length!=1) return null;
+                type="普通价";
+                return decimal.Parse(regularAmounts[0],CultureInfo.InvariantCulture);
+            }
             var units=card.Where(l=>l.Left<frame.Width*.55 &&
                 Regex.IsMatch(Clean(l.Text),@"^(?:元)?/(?:度|kWh)(?:起)?(?:\(含服务费\))?$",RegexOptions.IgnoreCase) &&
                 !card.Any(label=>label.Left<l.Left && Math.Abs(Y(label)-Y(l))<l.Height*.45 &&
@@ -280,6 +304,7 @@ namespace NearCharge
         }
 
         internal static WechatTariff CurrentTariff(WechatFrame frame,DateTimeOffset now) {
+            if(frame.Platform==Platforms.StarCharge) return CurrentStarTariff(frame,now);
             var list=frame.Lines;
             var service=list.OrderBy(Y).FirstOrDefault(l=>Clean(l.Text)=="服务费");
             if(service==null) return null;
@@ -319,6 +344,39 @@ namespace NearCharge
                     labelType.Contains("会员")?"会员价":labelType=="滴滴价"||labelType.StartsWith("滴滴价(")?"滴滴价":
                     list.Any(l=>Clean(l.Text)=="挂牌价" && Math.Abs(Y(l)-Y(range))<frame.Width*.085)?"挂牌价":"页面价";
                 return new WechatTariff { Total=a.Value,Energy=b.Value,Service=c.Value,Period=allDay?"全天":interval.Value,PriceType=kind };
+            }
+            return null;
+        }
+
+        private static WechatTariff CurrentStarTariff(WechatFrame frame,DateTimeOffset now) {
+            var lines=frame.Lines;
+            if(!lines.Any(l=>Clean(l.Text)=="充电费用" && Y(l)<frame.Height*.22)) return null;
+            var heading=lines.Where(l=>Y(l)<frame.Height*.32).OrderBy(Y).ToArray();
+            var total=heading.FirstOrDefault(l=>Clean(l.Text)=="电价");
+            var energy=heading.FirstOrDefault(l=>Clean(l.Text)=="电费");
+            var service=heading.FirstOrDefault(l=>Clean(l.Text)=="服务费");
+            if(total==null || energy==null || service==null || X(total)>=X(energy) || X(energy)>=X(service) ||
+                Math.Abs(Y(total)-Y(energy))>energy.Height*.6 || Math.Abs(Y(total)-Y(service))>service.Height*.6) return null;
+
+            var periods=lines.Where(l=>Y(l)>Y(total) && X(l)<X(total) && Period.IsMatch(Clean(l.Text)))
+                .OrderBy(Y).ToArray();
+            var time=now.ToOffset(TimeSpan.FromHours(8)).TimeOfDay;
+            foreach(var period in periods) {
+                var interval=Period.Match(Clean(period.Text));
+                if(!ContainsTime(interval,time)) continue;
+                double bottom=periods.Where(l=>Y(l)>Y(period)).Select(Y).DefaultIfEmpty(frame.Height).Min();
+                var normal=lines.FirstOrDefault(l=>Y(l)>Y(period)-frame.Width*.04 && Y(l)<bottom &&
+                    Math.Abs(X(l)-X(total))<frame.Width*.14 && (Clean(l.Text)=="电站价" || Clean(l.Text)=="普通价"));
+                if(normal==null) continue;
+                var amounts=lines.Where(l=>Y(l)>Y(normal) && Y(l)<Math.Min(Y(normal)+frame.Width*.105,bottom)
+                    && X(l)>X(total)-frame.Width*.05 && Money.IsMatch(Clean(l.Text))).OrderBy(X).ToArray();
+                if(amounts.Length!=3 || amounts.Any(l=>Math.Abs(Y(l)-Y(amounts[0]))>l.Height*.6) ||
+                    Math.Abs(X(amounts[0])-X(total))>frame.Width*.12 ||
+                    Math.Abs(X(amounts[1])-X(energy))>frame.Width*.12 ||
+                    Math.Abs(X(amounts[2])-X(service))>frame.Width*.12) continue;
+                var values=amounts.Select(l=>decimal.Parse(Clean(l.Text),CultureInfo.InvariantCulture)).ToArray();
+                if(Math.Abs(values[0]-values[1]-values[2])>.00005m) continue;
+                return new WechatTariff { Total=values[0],Energy=values[1],Service=values[2],Period=interval.Value,PriceType="普通价" };
             }
             return null;
         }

@@ -4,8 +4,8 @@ using System.Windows;
 
 [assembly: InternalsVisibleTo("Verify")]
 [assembly: AssemblyTitle("附近充电站")]
-[assembly: AssemblyDescription("周边充电站查询 · 三平台便携版")]
-[assembly: AssemblyVersion("0.4.4.0")]
+[assembly: AssemblyDescription("周边充电站查询 · 四平台便携版")]
+[assembly: AssemblyVersion("0.4.5.0")]
 namespace NearCharge
 {
     public partial class App : Application { }

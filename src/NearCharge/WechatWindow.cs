@@ -70,7 +70,7 @@ namespace NearCharge
             var name=new System.Text.StringBuilder(256);
             GetWindowText(handle,name,name.Capacity);
             var title=name.ToString();
-            bool match=(platform==Platforms.Teld && title==Platforms.Teld) || (platform==Platforms.StateGrid && title==Platforms.StateGrid)
+            bool match=(platform==Platforms.Teld || platform==Platforms.StateGrid || platform==Platforms.StarCharge) && title==platform
                 || ((platform==Platforms.Didi || platform=="滴滴充电") && (title==Platforms.Didi || title=="滴滴充电"));
             if(!match || !IsWindowVisible(handle)) return false;
             int pid; GetWindowThreadProcessId(handle,out pid);
@@ -163,11 +163,16 @@ namespace NearCharge
                 var area=minimized?Rectangle.Empty:Bounds(frame.WindowHandle);
                 if(!IsTarget(frame.WindowHandle,frame.Platform) ||
                     (!minimized && (area.Height<100 || area.Width<100 || (!background && !Uncovered(frame.WindowHandle,area))))) return null;
-                var pageFrames=AutomationElement.FromHandle(frame.WindowHandle).FindAll(TreeScope.Descendants,new AndCondition(
-                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
-                    new PropertyCondition(AutomationElement.NameProperty,"Page-Frame"),
-                    new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-                AutomationElement document=pageFrames.Count==0?null:pageFrames[pageFrames.Count-1];
+                var root=AutomationElement.FromHandle(frame.WindowHandle);
+                var visible=new PropertyCondition(AutomationElement.IsOffscreenProperty,false);
+                var documentType=new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document);
+                var pageFrames=root.FindAll(TreeScope.Descendants,new AndCondition(documentType,
+                    new PropertyCondition(AutomationElement.NameProperty,"Page-Frame"),visible));
+                AutomationElement document=frame.Platform==Platforms.StarCharge && !minimized
+                    ?root.FindFirst(TreeScope.Descendants,new AndCondition(documentType,
+                        new PropertyCondition(AutomationElement.NameProperty,"费用说明"),visible))
+                    :null;
+                if(document==null && pageFrames.Count>0) document=pageFrames[pageFrames.Count-1];
                 if(document==null) {
                     if(background) return null;
                     foreach(double fraction in new[]{0.30,0.54,0.78}) {
@@ -186,20 +191,18 @@ namespace NearCharge
                     area=Rectangle.FromLTRB((int)Math.Floor(viewport.Left),(int)Math.Floor(viewport.Top),
                         (int)Math.Ceiling(viewport.Right),(int)Math.Ceiling(viewport.Bottom));
                 }
-                var root=AutomationElement.FromHandle(frame.WindowHandle);
-                var visible=new PropertyCondition(AutomationElement.IsOffscreenProperty,false);
                 var lineType=new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text);
                 var tariffBadge=new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Image),
                     new PropertyCondition(AutomationElement.NameProperty,"当前时段"));
                 var lines=new List<WechatLine>();
-                var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","场站详情","站点详情","电站详情","滴滴充电有礼","领券中心","充电有礼","充电券包","特省钱","优惠活动","广告详情","移动积分兑换","快充桩","慢充桩"}
+                var navTitles=new OrCondition(new[]{"价格详情","充电价格详情","费用说明","场站详情","站点详情","电站详情","滴滴充电有礼","领券中心","充电有礼","充电券包","特省钱","优惠活动","广告详情","移动积分兑换","快充桩","慢充桩"}
                     .Select(n=>(Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
                 var navigation=root.FindAll(TreeScope.Descendants,new AndCondition(visible,lineType,navTitles));
                 var texts=document.FindAll(TreeScope.Descendants,background ? (Condition)new OrCondition(lineType,new AndCondition(visible,tariffBadge)) :
                     new AndCondition(visible,new OrCondition(lineType,tariffBadge)));
                 if(texts.Count>1200) return null;
                 object textPattern=null;
-                if(background && frame.Platform!=Platforms.StateGrid)
+                if(background && (frame.Platform==Platforms.Didi || frame.Platform==Platforms.Teld))
                     document.TryGetCurrentPattern(TextPattern.Pattern,out textPattern);
                 foreach(AutomationElement text in texts.Cast<AutomationElement>().Concat(navigation.Cast<AutomationElement>()
                     .Where(item=>item.Current.BoundingRectangle.Bottom<area.Top+area.Height*
@@ -266,15 +269,19 @@ namespace NearCharge
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>> BackgroundReads =
             new System.Collections.Concurrent.ConcurrentDictionary<string,Task<WechatFrame>>();
 
-        internal static IntPtr ForegroundStateGrid() {
+        internal static IntPtr ForegroundConnectorWindow(out string platform) {
+            platform=null;
             var handle=GetForegroundWindow();
-            return handle!=IntPtr.Zero && !IsIconic(handle) && IsTarget(handle,Platforms.StateGrid) ? handle : IntPtr.Zero;
+            if(handle==IntPtr.Zero || IsIconic(handle)) return IntPtr.Zero;
+            if(IsTarget(handle,Platforms.StateGrid)) platform=Platforms.StateGrid;
+            else if(IsTarget(handle,Platforms.StarCharge)) platform=Platforms.StarCharge;
+            return platform!=null?handle:IntPtr.Zero;
         }
 
-        internal static WechatFrame ReadForegroundStateGrid(IntPtr handle) {
-            if(handle!=ForegroundStateGrid()) return null;
-            var frame=ReadBackgroundFrame(Platforms.StateGrid,handle);
-            return handle==ForegroundStateGrid() && !frame.IsMinimized && frame.PortBadges.Count>0 ? frame : null;
+        internal static WechatFrame ReadForegroundConnectorWindow(IntPtr handle,string platform) {
+            if(handle!=GetForegroundWindow()) return null;
+            var frame=ReadBackgroundFrame(platform,handle);
+            return handle==GetForegroundWindow() && !frame.IsMinimized && frame.PortBadges.Count>0 ? frame : null;
         }
 
         private static WechatFrame ReadBackgroundFrame(string platform,IntPtr handle) {
@@ -284,7 +291,7 @@ namespace NearCharge
             if(frame.IsMinimized || !WechatPrices.Nearby(frame)) return frame;
 
             ReadBackgroundBadges(frame);
-            if(platform==Platforms.StateGrid && frame.PortBadges.Count>0) {
+            if((platform==Platforms.StateGrid || platform==Platforms.StarCharge) && frame.PortBadges.Count>0) {
                 // The image contains the type and the accessibility tree identifies
                 // the station. Confirm that they still describe the same layout.
                 var check=new WechatFrame { Platform=platform,WindowHandle=handle };

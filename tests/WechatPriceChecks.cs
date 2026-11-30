@@ -68,6 +68,16 @@ static class WechatPriceChecks
             "TELD station details override misleading recommendation distance");
         Check(WechatPrices.HasStationControls(Frame(Platforms.Teld,L("价格信息(元/度)",60,900,160),L("终端",200,850,60),
             L("周边",500,850,60))),"TELD station tabs remain identifiable without the scan control");
+        var starFees=Frame(Platforms.StarCharge,L("费用说明",344,72,112),L("充电费用",143,186,126),
+            L("电价",313,306,60),L("电费",491,306,60),L("服务费",661,306,86),
+            L("00:00 - 23:59",132,503,180),L("星会员",361,445,92),
+            L("1.0330",362,499,102),L("0.7600",518,501,84),L("0.2730",660,501,82),
+            L("电站价",361,566,95),L("1.1800",362,616,102),L("0.7600",518,619,84),L("0.4200",660,619,82));
+        var starTariff=WechatPrices.CurrentTariff(starFees,now);
+        Check(starTariff!=null && starTariff.Total==1.1800m && starTariff.Energy==.7600m && starTariff.Service==.4200m &&
+            starTariff.PriceType=="普通价","Star Charge expense details use the station's standard tariff and split fees");
+        starFees.Lines.RemoveAll(l=>l.Text=="电站价");
+        Check(WechatPrices.CurrentTariff(starFees,now)==null,"Star Charge membership fee is never presented as the standard tariff");
     }
 
     private static void CheckBackgroundCards() {
@@ -124,7 +134,7 @@ static class WechatPriceChecks
             WechatWindow.AccessibleBadgeColor(6539053,Platforms.Teld)=="慢" &&
             WechatWindow.AccessibleBadgeColor(3355443,Platforms.StateGrid)==null,
             "minimized-window text colors classify only supported badges");
-        var hint=new StateGridConnectorHints();
+        var hint=new ConnectorIconHints();
         var window=new IntPtr(1);
         hint.Apply(window,false,new[]{row});
         national.PortBadges.Clear();
@@ -140,5 +150,16 @@ static class WechatPriceChecks
         hint.Apply(new IntPtr(2),true,new[]{reopened});
         Check(reopened.SlowPorts==null && reopened.OtherPorts=="桩型未标明 2/5",
             "an unverified minimized badge is never labeled using another window");
+
+        var star=Frame(Platforms.StarCharge,L("搜索",48,544,65),L("全部公桩",49,625,106),
+            L("星星充电-示例物流充电站",92,727,425,46),L("7.17km",641,735,88),
+            L("¥",48,794,13,23),L("1.1800",62,780,116,45),L("星会员",183,795,67),
+            L("¥",251,794,13,23),L("1.0330",267,788,85),L("闲0",686,788,39),L("/4",728,788,27));
+        star.PortBadges.Add(L("快",685,788,1));
+        var starRow=MainWindow.BackgroundRows(star).Single();
+        Check(starRow.Value==1.1800m && starRow.PriceType=="普通价" && starRow.DistanceKm==7.17 &&
+            starRow.FastPorts=="快充 0/4","Star Charge separates standard and member price and keeps zero availability");
+        star.Lines.Add(L("扫码充电",375,1350,124));
+        Check(!WechatPrices.Nearby(star),"Star Charge station details are separate from the nearby list");
     }
 }

@@ -101,23 +101,26 @@ namespace NearCharge
         }
 
         private readonly SupplierQuotes[] suppliers = {
-            new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid)
+            new SupplierQuotes(Platforms.Didi),new SupplierQuotes(Platforms.Teld),new SupplierQuotes(Platforms.StateGrid),
+            new SupplierQuotes(Platforms.StarCharge)
         };
-        private readonly StateGridConnectorHints stateGridHints=new StateGridConnectorHints();
-        private bool capturingStateGridTypes;
+        private readonly Dictionary<string,ConnectorIconHints> connectorHints=new Dictionary<string,ConnectorIconHints> {
+            { Platforms.StateGrid,new ConnectorIconHints() }, { Platforms.StarCharge,new ConnectorIconHints() }
+        };
+        private bool capturingConnectorTypes;
 
-        private async void CaptureStateGridTypes(object sender,EventArgs e) {
-            if(closing || capturingStateGridTypes || !RefreshButton.IsEnabled) return;
-            var handle=WechatWindow.ForegroundStateGrid();
+        private async void CaptureConnectorTypes(object sender,EventArgs e) {
+            if(closing || capturingConnectorTypes || !RefreshButton.IsEnabled) return;
+            var handle=WechatWindow.ForegroundConnectorWindow(out string platform);
             if(handle==IntPtr.Zero) return;
-            capturingStateGridTypes=true;
+            capturingConnectorTypes=true;
             try {
-                var frame=await Task.Run(()=>WechatWindow.ReadForegroundStateGrid(handle));
-                if(frame!=null && !closing) stateGridHints.Apply(handle,false,BackgroundRows(frame));
+                var frame=await Task.Run(()=>WechatWindow.ReadForegroundConnectorWindow(handle,platform));
+                if(frame!=null && !closing) connectorHints[platform].Apply(handle,false,BackgroundRows(frame));
             } catch(InvalidOperationException) {
                 // WeChat may close or replace the list while it is being sampled.
             } finally {
-                capturingStateGridTypes=false;
+                capturingConnectorTypes=false;
             }
         }
 
@@ -129,7 +132,7 @@ namespace NearCharge
                 supplier.Rows.Clear();
                 supplier.Status="后台读取中";
             }
-            Status.Text="三个平台并行读取。桩数按空闲／总数显示。";
+            Status.Text=suppliers.Length+" 个平台并行读取。桩数按空闲／总数显示。";
             try {
                 await Task.WhenAll(suppliers.Select(ReadSupplierSilently));
             } finally {
@@ -138,7 +141,7 @@ namespace NearCharge
                     PauseButton.IsEnabled=false;
                     ResumeRead();
                     RefreshButton.Content="刷新微信报价";
-                    Status.Text=suppliers.Count(s=>s.Rows.Count>0)+"/3 个平台 · "+suppliers.Sum(s=>s.Rows.Count)+
+                    Status.Text=suppliers.Count(s=>s.Rows.Count>0)+"/"+suppliers.Length+" 个平台 · "+suppliers.Sum(s=>s.Rows.Count)+
                         " 条后台记录 · 桩数为空闲／总数";
                 }
             }
@@ -150,7 +153,7 @@ namespace NearCharge
                 var frame=await WechatWindow.ReadBackgroundAsync(supplier.Platform);
                 var rows=await Task.Run(()=>BackgroundRows(frame));
                 await WaitUntilReading();
-                if(frame.Platform==Platforms.StateGrid) stateGridHints.Apply(frame.WindowHandle,frame.IsMinimized,rows);
+                if(connectorHints.TryGetValue(frame.Platform,out var hints)) hints.Apply(frame.WindowHandle,frame.IsMinimized,rows);
                 foreach(var row in rows) supplier.AddVerified(row);
                 supplier.Status=rows.Count>0 ? "后台读取 "+supplier.Rows.Count+" 站 · 桩数为空闲／总数" :
                     WechatPrices.IsPromotion(frame) ? "当前为活动页，请返回附近列表" : "请打开附近列表或含分项价格的站点页";
@@ -221,7 +224,7 @@ namespace NearCharge
                     RefreshButton.Content="刷新微信报价";
                     var rows=suppliers.SelectMany(s=>s.Rows).ToList();
                     var cities=rows.Select(r=>r.City).Where(c=>!string.IsNullOrEmpty(c)).Distinct().ToList();
-                    Status.Text=(interruption==null?"":interruption+" · 本轮已中止 · ")+suppliers.Count(s=>s.Rows.Count>0)+"/3 个平台 · "+rows.Count+
+                    Status.Text=(interruption==null?"":interruption+" · 本轮已中止 · ")+suppliers.Count(s=>s.Rows.Count>0)+"/"+suppliers.Length+" 个平台 · "+rows.Count+
                         " 条当前时段报价 · "+(cities.Count>1?"小程序显示了不同城市，请确认定位":"距离及适用价格以小程序为准");
                 }
             }
@@ -241,7 +244,8 @@ namespace NearCharge
                 }
             }
             for(int back=0;back<2 && !closing && !WechatPrices.Nearby(frame);back++) {
-                bool stationDetail=WechatPrices.PriceLink(frame)!=null && frame.Lines.Any(l=>WechatPrices.Clean(l.Text)=="扫码充电");
+                bool stationDetail=(platform==Platforms.StarCharge || WechatPrices.PriceLink(frame)!=null) &&
+                    WechatPrices.HasStationControls(frame);
                 if(!await WechatNavigation.TryBackAsync(frame,stationDetail)) break;
                 frame=await ReadAfterNavigation(platform);
             }
@@ -412,8 +416,7 @@ namespace NearCharge
         }
 
         private static bool IsPricePage(WechatFrame frame) {
-            return frame.Lines.Any(l=>l.Top<frame.Height*.105 &&
-                (WechatPrices.Clean(l.Text)=="价格详情" || WechatPrices.Clean(l.Text)=="充电价格详情"));
+            return frame.Lines.Any(l=>l.Top<frame.Height*.105 && WechatPrices.IsPriceTitle(l.Text));
         }
 
         private async Task<WechatFrame> WaitForFrame(string platform,Func<WechatFrame,bool> ready) {

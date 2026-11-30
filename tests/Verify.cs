@@ -18,7 +18,7 @@ static class Verify
             var refresh=(Button)main.FindName("RefreshButton");
             var pause=(Button)main.FindName("PauseButton");
             var groups=board.Items.Cast<SupplierQuotes>().ToArray();
-            if(groups.Length!=3 || groups.Select(group=>group.Platform).Distinct().Count()!=3 ||
+            if(!groups.Select(group=>group.Platform).SequenceEqual(new[]{Platforms.Didi,Platforms.Teld,Platforms.StateGrid,Platforms.StarCharge}) ||
                 groups.Any(group=>group.Rows.Count!=0) || (string)refresh.Content!="刷新微信报价" ||
                 pause.IsEnabled || (string)pause.Content!="暂停读取")
                 throw new InvalidOperationException("Unexpected quote window state.");
@@ -31,7 +31,7 @@ static class Verify
             for(int i=0;i<12;i++) supplier.AddVerified(new WechatComparisonRow { Platform=supplier.Platform, Station="测试站"+i, DistanceKm=12-i });
             if(supplier.Rows.Count!=10 || supplier.Rows[0].DistanceKm!=3 || groups[1].Rows.Count!=0)
                 throw new InvalidOperationException("Supplier result limit or ordering is wrong.");
-            Console.WriteLine("PASS: three distinct supplier columns, distance order and ten-result cap");
+            Console.WriteLine("PASS: four distinct supplier columns, distance order and ten-result cap");
             main.Close();
             return 0;
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
