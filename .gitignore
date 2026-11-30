@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+/artifacts/
+/dist/
+
+**/data/
+**/cache/
+**/logs/
+.workbuddy/
+.vs/

@@ -1,0 +1,29 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)'==''">Release</Configuration>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>NearCharge</AssemblyName>
+    <RootNamespace>NearCharge</RootNamespace>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <Optimize>true</Optimize>
+    <LangVersion>7.3</LangVersion>
+    <Deterministic>true</Deterministic>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SdkMetadata Condition="'$(SdkMetadata)'==''">$(MSBuildProgramFiles32)\Windows Kits\10\UnionMetadata\10.0.22621.0\Windows.winmd</SdkMetadata>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Net.Http"/>
+    <Reference Include="System.Xml"/><Reference Include="System.Runtime.Serialization"/>
+    <Reference Include="WindowsBase"/><Reference Include="PresentationCore"/>
+    <Reference Include="PresentationFramework"/><Reference Include="System.Xaml"/>
+    <Reference Include="System.Runtime"><HintPath>$(MSBuildProgramFiles32)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\Facades\System.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Windows"><HintPath>$(SdkMetadata)</HintPath><Private>false</Private><IsWinMDFile>true</IsWinMDFile></Reference>
+    <Reference Include="System.Runtime.WindowsRuntime"><HintPath>$(WinDir)\Microsoft.NET\assembly\GAC_MSIL\System.Runtime.WindowsRuntime\v4.0_4.0.0.0__b77a5c561934e089\System.Runtime.WindowsRuntime.dll</HintPath><Private>false</Private></Reference>
+    <ApplicationDefinition Include="App.xaml"/>
+    <Page Include="MainWindow.xaml"/>
+    <Compile Include="*.cs"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+</Project>
