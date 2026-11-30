@@ -251,6 +251,8 @@ namespace NearCharge
         }
 
         internal static async Task<string> ReadConnectorBadgeAsync(WechatFrame frame) {
+            string badge=ReadBadgeColor(frame);
+            if(badge!=null) return badge;
             var engine=OcrEngine.TryCreateFromLanguage(new Language("zh-Hans"));
             if(engine==null) return null;
             var capture=new WechatFrame { Platform=frame.Platform,WindowHandle=frame.WindowHandle };
@@ -265,6 +267,41 @@ namespace NearCharge
                     return fast && slow?"快慢充均有":fast?"快充":slow?"慢充":null;
                 }
             } catch(InvalidOperationException) { return null; }
+        }
+
+        private static string ReadBadgeColor(WechatFrame frame) {
+            if(frame.Platform!=Platforms.Teld && frame.Platform!=Platforms.StateGrid) return null;
+            var counters=frame.Lines.Where(l=>l.Top>frame.Height*.23 && l.Top<frame.Height*.65 &&
+                l.Left<frame.Width*.39 && WechatPrices.Clean(l.Text).StartsWith("空闲")).ToArray();
+            if(counters.Length==0) return null;
+            var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try {
+                var area=Bounds(frame.WindowHandle);
+                if(!IsCurrent(frame,area)) return null;
+                var kinds=new HashSet<string>();
+                foreach(var counter in counters) {
+                    int right=(int)(counter.Left-counter.Height*.19);
+                    int left=Math.Max(1,(int)(counter.Left-counter.Height*2.95));
+                    int top=(int)(counter.Top-counter.Height*.12), height=(int)(counter.Height*1.24);
+                    if(right-left<6 || height<6 || top<0 || top+height>area.Height) continue;
+                    using(var bitmap=new Bitmap(right-left,height)) {
+                        using(var graphics=Graphics.FromImage(bitmap))
+                            graphics.CopyFromScreen(area.Left+left,area.Top+top,0,0,bitmap.Size);
+                        int orange=0, green=0;
+                        for(int y=0;y<bitmap.Height;y++) for(int x=0;x<bitmap.Width;x++) {
+                            var c=bitmap.GetPixel(x,y);
+                            if(c.R>=172 && c.R-c.G>=24 && c.G>=75 && c.G-c.B>=16 && c.R-c.B>=64) orange++;
+                            if(c.G>=102 && c.G-c.R>=31 && c.G-c.B>=10 && c.R<182) green++;
+                        }
+                        double threshold=bitmap.Width*bitmap.Height*.16;
+                        // Only the saturated badge immediately left of the port counter is used.
+                        if(orange>=threshold && green<threshold) kinds.Add("快充");
+                        if(green>=threshold && orange<threshold) kinds.Add("慢充");
+                    }
+                }
+                if(kinds.Count==2) return "快慢充均有";
+                return kinds.FirstOrDefault();
+            } finally { if(previous!=IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
         }
 
         internal static bool TryClickRecognized(WechatFrame frame,double x,double y) {
